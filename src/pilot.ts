@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { V, PI, cos, sin, range, smoothstep } from './course'
+import { V, PI, cos, sin, range, lerp, smoothstep } from './course'
 import { canvasMap, halo } from './art'
 
 const red = new T.MeshPhongMaterial({ color: 0xf51d28, specular: 0xff9988, shininess: 42 })
@@ -27,7 +27,9 @@ function jetTrails(scene: T.Scene, outlets: T.Mesh[]) {
   geo.setAttribute('position', pos)
   geo.setAttribute('uv', uv)
   geo.setIndex(indices)
+  const trailBoost = { value: 0 }
   const mat = new T.ShaderMaterial({
+    uniforms: { overdrive: trailBoost },
     transparent: true,
     depthWrite: false,
     side: T.DoubleSide,
@@ -38,12 +40,15 @@ function jetTrails(scene: T.Scene, outlets: T.Mesh[]) {
         gl_Position=projectionMatrix*viewMatrix*vec4(position,1.);
       }`,
     fragmentShader: `
+      uniform float overdrive;
       varying vec2 trail;
       void main(){
         float x=abs(trail.x);
-        float core=1.-smoothstep(.08,.32,x);
+        float core=1.-smoothstep(.08,.34,x);
         float glow=1.-smoothstep(.22,1.,x);
-        vec3 c=mix(vec3(.0,.46,1.),vec3(.1,1.,1.),glow);
+        vec3 cool=mix(vec3(.0,.46,1.),vec3(.1,1.,1.),glow);
+        vec3 hot=mix(vec3(1.,.22,.56),vec3(1.,.86,.24),glow);
+        vec3 c=mix(cool,hot,overdrive);
         c=mix(c,vec3(1.),core);
         gl_FragColor=vec4(c,(.48*glow*glow+.52*core)*(1.-smoothstep(.18,1.,trail.y)));
       }`,
@@ -58,7 +63,8 @@ function jetTrails(scene: T.Scene, outlets: T.Mesh[]) {
   let head = 0,
     count = 0
   const sampleAt = (i: number) => history[(head - i + history.length) % history.length]
-  function update(t: number, speed: number, eye: T.Vector3) {
+  function update(t: number, speed: number, eye: T.Vector3, overdrive = 0) {
+    trailBoost.value = overdrive
     head = (head + 1) % history.length
     count = Math.min(count + 1, history.length)
     const sample = history[head]
@@ -68,8 +74,8 @@ function jetTrails(scene: T.Scene, outlets: T.Mesh[]) {
       jet.center.setFromMatrixPosition(outlet.matrixWorld)
       jet.back.setFromMatrixColumn(outlet.matrixWorld, 2).normalize()
     })
-    const lifetime = 0.08 + speed * 0.05
-    const plume = 0.88 + 0.1 * sin(t * 40)
+    const lifetime = 0.08 + speed * 0.05 + overdrive * 0.036
+    const plume = 0.88 + overdrive * 0.24 + 0.1 * sin(t * 40)
     for (let i = 0; i < count; i++) {
       const h = sampleAt(i)
       h.age = Math.min(1, (t - h.time) / lifetime)
@@ -82,7 +88,7 @@ function jetTrails(scene: T.Scene, outlets: T.Mesh[]) {
       const { jets, age } = sampleAt(i)
       const older = sampleAt(Math.min(i + 1, count - 1))
       const newer = sampleAt(Math.max(i - 1, 0))
-      const width = (0.29 + speed * 0.15) * (1 - age * 0.86)
+      const width = (0.29 + speed * 0.15 + overdrive * 0.14) * (1 - age * 0.86)
       for (let j = 0; j < jets.length; j++) {
         const center = jets[j].point
         tangent.subVectors(older.jets[j].point, newer.jets[j].point)
@@ -132,7 +138,13 @@ export function pilot(scene: T.Scene) {
   part(band, plasma, [0, 1.05, 0.73], [0.252, 0.252, 0.25])
   part(orb, plasma, [0, 1.05, 0.742], [0.138, 0.138, 0.057])
   part(orb, core, [0, 1.05, 0.79], [0.092, 0.092, 0.04])
-  halo(craft, new V(0, 1.05, 0.83), 1.06, '#00caff')
+  const engineHalos: { sprite: T.Sprite; base: number; cool: T.Color; hot: T.Color }[] = []
+  engineHalos.push({
+    sprite: halo(craft, new V(0, 1.05, 0.83), 1.06, '#00caff'),
+    base: 1.06,
+    cool: new T.Color('#00caff'),
+    hot: new T.Color('#ffae2b'),
+  })
   const pods: T.Group[] = [],
     wings: T.Group[] = [],
     outlets: T.Mesh[] = []
@@ -172,7 +184,12 @@ export function pilot(scene: T.Scene) {
     part(band, trim, [k * 0.47, -0.329, 0.72], [0.2, 0.2, 0.2], pod)
     part(nozzle, plasma, [k * 0.47, -0.329, 0.73], [0.176, 0.176, 0.08], pod)
     outlets.push(part(nozzle, core, [k * 0.47, -0.329, 0.78], [0.11, 0.11, 0.035], pod))
-    halo(pod, new V(k * 0.47, -0.329, 0.86), 1.22, '#28f3ff')
+    engineHalos.push({
+      sprite: halo(pod, new V(k * 0.47, -0.329, 0.86), 1.22, '#28f3ff'),
+      base: 1.22,
+      cool: new T.Color('#28f3ff'),
+      hot: new T.Color('#ffe159'),
+    })
   }
   const exhaust = jetTrails(scene, outlets)
   const scarf = new T.PlaneGeometry(1, 1, 32, 6)
@@ -196,12 +213,39 @@ export function pilot(scene: T.Scene) {
       c.fill()
     }
   })
-  const cloth = part(
-    scarf,
-    new T.MeshPhongMaterial({ map: silk, side: T.DoubleSide, emissive: '#005070', specular: 0x558888 }),
-    [0.05, 1.5, 0.54],
-    [1, 1, 1],
-  )
+  const scarfMotion = { value: new V() }
+  const scarfMat = new T.MeshPhongMaterial({
+    map: silk,
+    side: T.DoubleSide,
+    emissive: '#005070',
+    specular: 0x558888,
+  })
+  scarfMat.onBeforeCompile = (shader) => {
+    shader.uniforms.scarfMotion = scarfMotion
+    shader.vertexShader =
+      `uniform vec3 scarfMotion;
+      vec3 scarfPoint(float s,float v){
+        float u=s-max(0.,s-.84)*(1.-abs(2.*v-1.));
+        float wave=10.*u-scarfMotion.x*8.;
+        float edge=(.5-v)*(.12+.42*smoothstep(0.,.65,u));
+        float twist=.83*sin(wave+u*2.1);
+        return vec3(
+          u*(1.76+scarfMotion.y*.28-scarfMotion.z*2.4)+.12*u*sin(wave),
+          .56*smoothstep(0.,.52,u)+u*(.15+.19*sin(wave)+scarfMotion.z)+edge*cos(twist),
+          u*(.6+scarfMotion.y*1.01)+.18*cos(wave)*u+edge*sin(twist)
+        );
+      }\n` +
+      shader.vertexShader
+        .replace(
+          '#include <beginnormal_vertex>',
+          `float sUv=uv.x,vUv1=1.-uv.y;
+          vec3 ds=scarfPoint(sUv+.01,vUv1)-scarfPoint(sUv-.01,vUv1);
+          vec3 dv=scarfPoint(sUv,vUv1-.01)-scarfPoint(sUv,vUv1+.01);
+          vec3 objectNormal=normalize(cross(ds,dv)+vec3(0.,0.,1e-5));`,
+        )
+        .replace('#include <begin_vertex>', `vec3 transformed=scarfPoint(sUv,vUv1);`)
+  }
+  const cloth = part(scarf, scarfMat, [0.05, 1.5, 0.54], [1, 1, 1])
   cloth.frustumCulled = false
   part(orb, plasma, [0.04, 1.5, 0.557], [0.123, 0.088, 0.082])
   const shadow = new T.Mesh(
@@ -253,6 +297,7 @@ export function pilot(scene: T.Scene) {
     lemon = new T.Color('#fff98c'),
     orange = new T.Color('#ff541d')
   for (let i = 0; i < grind.count; i++) grind.setColorAt(i, i % 3 ? lemon : orange)
+  let heat = 0
   function animate(
     t: number,
     eye: T.Vector3,
@@ -265,9 +310,11 @@ export function pilot(scene: T.Scene) {
       slope: number
       grinding: boolean
       roll: number
+      overdrive: number
     },
   ) {
-    const { speed, steer, air, hit, pitch, slope, grinding, roll } = motion
+    const { speed, steer, air, hit, pitch, slope, grinding, roll, overdrive } = motion
+    heat = lerp(heat, overdrive, 0.18)
     let count = 0
     for (const group of bursts) {
       const age = (t - group.start) / (group.hit ? 0.42 : 0.26)
@@ -327,32 +374,80 @@ export function pilot(scene: T.Scene) {
       wings[j].rotation.z = side * (0.08 + lift * 0.23 + 0.035 * sin(t * 6)) - bank * 0.4
       wings[j].rotation.y = -side * (0.13 + 0.43 * speed * (1 - lift))
     }
-    const pos = scarf.attributes.position
-    for (let i = 0; i < pos.count; i++) {
-      const v = 1 - scarf.attributes.uv.getY(i),
-        s = scarf.attributes.uv.getX(i),
-        u = s - Math.max(0, s - 0.84) * (1 - Math.abs(2 * v - 1)),
-        wave = 10 * u - t * 8,
-        edge = (0.5 - v) * (0.12 + 0.42 * smoothstep(u, 0, 0.65)),
-        twist = 0.83 * sin(wave + u * 2.1)
-      pos.setXYZ(
-        i,
-        u * (1.76 + speed * 0.28 - bank * 2.4) + 0.12 * u * sin(wave),
-        0.56 * smoothstep(u, 0, 0.52) + u * (0.15 + 0.19 * sin(wave) + bank) + edge * cos(twist),
-        u * (0.6 + speed * 1.01) + 0.18 * cos(wave) * u + edge * sin(twist),
-      )
+    scarfMotion.value.set(t, speed, bank)
+    for (const h of engineHalos) {
+      h.sprite.material.color.copy(h.cool).lerp(h.hot, heat)
+      h.sprite.scale.setScalar(h.base * (1 + heat * 0.34 + 0.05 * sin(t * 36)))
     }
-    pos.needsUpdate = true
-    scarf.computeVertexNormals()
     craft.updateWorldMatrix(true, true)
-    exhaust.update(t, speed, eye)
+    exhaust.update(t, speed, eye, heat)
     shadow.material.opacity = 0.96 / (1 + air * 0.5)
   }
   function reset() {
+    heat = 0
     exhaust.reset()
     for (const group of bursts) group.start = -1
   }
   return { root, shadow, animate, burst, reset }
+}
+
+export function ghostCraft(scene: T.Scene) {
+  const root = new T.Group(),
+    body = new T.Group()
+  body.position.y = 0.08
+  body.scale.setScalar(0.89)
+  root.add(body)
+  root.visible = false
+  const alpha = { value: 0.42 }
+  const holo = new T.ShaderMaterial({
+    uniforms: { alpha },
+    transparent: true,
+    depthWrite: false,
+    vertexShader: `
+      varying vec3 vN;
+      varying vec3 vV;
+      void main(){
+        vec4 mv=modelViewMatrix*vec4(position,1.);
+        vN=normalize(normalMatrix*normal);
+        vV=normalize(-mv.xyz);
+        gl_Position=projectionMatrix*mv;
+      }`,
+    fragmentShader: `
+      uniform float alpha;
+      varying vec3 vN;
+      varying vec3 vV;
+      void main(){
+        float rim=pow(1.-clamp(abs(dot(normalize(vN),normalize(vV))),0.,1.),1.7);
+        float scan=.5+.5*cos(gl_FragCoord.y*1.57);
+        vec3 col=mix(vec3(.02,.43,.88),vec3(.46,1.,1.),rim+.22*scan);
+        gl_FragColor=vec4(col,alpha*(.38+.52*rim+.1*scan));
+      }`,
+  })
+  const add = (geo: T.BufferGeometry, p: number[], s: number[]) => {
+    const m = new T.Mesh(geo, holo)
+    m.position.fromArray(p)
+    m.scale.fromArray(s)
+    body.add(m)
+  }
+  add(orb, [0, 1.12, -0.05], [0.7, 0.64, 0.71])
+  add(nozzle, [0, 1.05, 0.54], [0.39, 0.39, 0.28])
+  add(band, [0, 1.05, 0.72], [0.27, 0.27, 0.27])
+  for (const k of [-1, 1]) {
+    add(orb, [k * 1.1, 0.94, -0.14], [0.55, 0.09, 0.22])
+    add(orb, [k * 0.94, 0.38, 0.04], [0.26, 0.29, 0.62])
+    add(band, [k * 0.94, 0.38, 0.68], [0.21, 0.21, 0.21])
+    add(orb, [k * 0.94, 0.38, 1.32], [0.085, 0.085, 0.75])
+  }
+  const beacon = halo(body, new V(0, 1.05, 0.82), 1.15, '#4ef8ff')
+  scene.add(root)
+  return {
+    root,
+    body,
+    setOpacity(v: number) {
+      alpha.value = v
+      beacon.material.opacity = v * 0.85
+    },
+  }
 }
 export function petals(scene: T.Scene) {
   const geo = new T.InstancedMesh(new T.OctahedronGeometry(), new T.MeshBasicMaterial(), 170)

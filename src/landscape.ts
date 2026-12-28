@@ -106,7 +106,7 @@ function bank(b: Batches, d: number, sign: number) {
   b.add(ball, f.at(sign * 12, -17), [6.8, 18, 8.9], '#91455c', f.q, terrain)
   b.add(ball, q, [6.6, 2.25, 9.4], choose(foliage), f.q, terrain)
   if (random() < 0.68 || d === 12) {
-    const pos = f.at(sign * range(9.7, 13.8), 0.34),
+    const pos = f.at(sign * range(Math.abs(d - finish) < 12 ? 13 : 9.7, 13.8), 0.34),
       h = range(4.6, 7.7)
     cherry(b, pos, h, true)
     trees.push({ d, sign, h })
@@ -319,8 +319,7 @@ export function landscape(scene: T.Scene) {
     if (d % 280 < 98 && !branches.some((s) => d > s - 15 && d < s + 140)) bank(b, d, 1)
   }
   for (const start of branches)
-    for (let i = -14; i <= 168; i += 26)
-      pier(b, (offset) => frame(start + i + offset).p.sub(new V(0, 0.94, 0)))
+    for (let i = -14; i <= 168; i += 26) pier(b, (offset) => frame(start + i + offset).at(0, -0.53))
   // Elevated viaducts across the valley.
   for (const [z, y] of [
     [-143, 22],

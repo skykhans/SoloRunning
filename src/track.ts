@@ -3,6 +3,7 @@ import { trees } from './landscape'
 import {
   frame,
   finish,
+  checkpoints,
   flights,
   flightLength,
   airGates,
@@ -37,10 +38,32 @@ const asphalt = canvasMap(1024, 1024, (c) => {
     g.addColorStop(x, color)
   c.fillStyle = g
   c.fillRect(0, 0, 1024, 1024)
+  const img = c.getImageData(0, 0, 1024, 1024),
+    px = img.data
   for (let i = 0; i < 36000; i++) {
-    c.fillStyle = i % 2 ? '#21295d0a' : '#ffffff30'
-    c.fillRect(range(0, 1024), range(0, 1024), range(0.8, 3), range(0.8, 5))
+    const dark = i % 2 === 1,
+      x0 = Math.floor(range(0, 1024)),
+      y0 = Math.floor(range(0, 1024)),
+      w = Math.ceil(range(0.8, 3)),
+      h = Math.ceil(range(0.8, 5)),
+      x1 = Math.min(1024, x0 + w),
+      y1 = Math.min(1024, y0 + h)
+    for (let y = y0; y < y1; y++) {
+      let idx = (y * 1024 + x0) * 4
+      for (let x = x0; x < x1; x++, idx += 4) {
+        if (dark) {
+          px[idx] = (px[idx] * 245 + 33 * 10) >> 8
+          px[idx + 1] = (px[idx + 1] * 245 + 41 * 10) >> 8
+          px[idx + 2] = (px[idx + 2] * 245 + 93 * 10) >> 8
+        } else {
+          px[idx] = (px[idx] * 208 + 255 * 48) >> 8
+          px[idx + 1] = (px[idx + 1] * 208 + 255 * 48) >> 8
+          px[idx + 2] = (px[idx + 2] * 208 + 255 * 48) >> 8
+        }
+      }
+    }
   }
+  c.putImageData(img, 0, 0)
   for (const x of [185, 341, 683, 839]) {
     c.fillStyle = '#8994a85a'
     c.fillRect(x, 0, 2, 1024)
@@ -85,7 +108,93 @@ asphalt.anisotropy = 8
 export const roadEye = new V()
 export const ringHeight = 1.12
 export const roadRings = Array.from({ length: 6 }, () => new T.Vector2())
-function roadPaint(clouds: T.CubeTexture) {
+// Use the same front artwork for the solid arch and its reflection on the road.
+function timingArch(scene: T.Scene, distance: number, index: number) {
+  const last = distance === finish
+  const side = [
+    [4.3, 8.1],
+    [7, 5.35],
+    [6.85, 1.25],
+    [7.15, 1],
+    [7.15, -0.32],
+    [5.48, -0.32],
+    [5.48, 1.15],
+    [5.72, 1.42],
+    [5.84, 4.87],
+    [4.05, 6.65],
+  ]
+  const outline = [...side, ...side.map(([x, y]) => [-x, y]).reverse()]
+  const map = canvasMap(1024, 640, (c) => {
+    c.translate(512, 576)
+    c.scale(64, -64)
+    c.beginPath()
+    for (const [x, y] of outline) c.lineTo(x, y)
+    c.closePath()
+    const paint = c.createLinearGradient(0, 0, 0, 8)
+    paint.addColorStop(0, '#ee4426')
+    paint.addColorStop(0.52, '#8e1831')
+    paint.addColorStop(1, '#ff5324')
+    c.fillStyle = paint
+    c.fill()
+    c.lineWidth = 0.12
+    c.strokeStyle = '#ffbd45'
+    c.stroke()
+    c.fillStyle = '#0b1b37'
+    c.fillRect(-4.27, 6.72, 8.54, 1.31)
+    for (const k of [-1, 1]) {
+      c.save()
+      c.scale(k, 1)
+      c.fillStyle = '#111934'
+      c.fillRect(5.56, 0.14, 1.5, 0.66)
+      c.beginPath()
+      c.moveTo(6.21, 1.25)
+      c.lineTo(6.36, 5.18)
+      c.lineWidth = 0.78
+      c.strokeStyle = '#101937'
+      c.stroke()
+      c.lineWidth = 0.23
+      c.strokeStyle = c.fillStyle = '#7effff'
+      c.shadowBlur = 14
+      c.shadowColor = '#00ecff'
+      c.stroke()
+      c.fillRect(5.73, 0.35, 1.16, 0.22)
+      for (let i = 0; i < 3; i++) c.fillRect(3.56 + i * 0.17, 6.96, 0.09, 0.85)
+      c.fillStyle = '#ffdd6a'
+      for (let i = 0; i < 3; i++) c.fillRect(4.69 + i * 0.46, 6.98 - i * 0.46, 0.49, 0.19)
+      c.restore()
+    }
+    c.scale(1 / 64, -1 / 64)
+    c.fillStyle = last ? '#ffe867' : '#ffffff'
+    c.font = 'italic 900 66px "Arial Black", sans-serif'
+    c.textAlign = 'center'
+    c.textBaseline = 'middle'
+    c.fillText(last ? 'FINISH' : `SPLIT 0${index + 1}`, 0, -469)
+  })
+  const shape = new T.Shape(outline.map(([x, y]) => new T.Vector2(x, y)))
+  const geo = new T.ExtrudeGeometry(shape, {
+    depth: 1.28,
+    bevelSize: 0.08,
+    bevelThickness: 0.1,
+    bevelSegments: 2,
+  })
+  const { position, uv } = geo.attributes
+  for (let i = 0; i < position.count; i++)
+    uv.setXY(i, position.getX(i) / 16 + 0.5, (position.getY(i) + 1) / 10)
+  const arch = new T.Mesh(geo, [
+    new T.MeshBasicMaterial({ map }),
+    new T.MeshPhongMaterial({ color: '#962938', specular: '#ffbd76' }),
+  ])
+  const f = frame(distance)
+  arch.position.copy(f.p)
+  arch.quaternion.copy(f.q)
+  arch.translateZ(-0.64)
+  arch.castShadow = true
+  scene.add(arch)
+  return map
+}
+function roadPaint(clouds: T.CubeTexture, arches: T.Texture[]) {
+  const gate = { value: checkpoints[0] },
+    sign = { value: arches[0] }
   const road = new T.MeshPhongMaterial({
     map: asphalt,
     specular: 0x939bd4,
@@ -117,8 +226,11 @@ function roadPaint(clouds: T.CubeTexture) {
     shader.uniforms.skyline = { value: skyline }
     shader.uniforms.eye = { value: roadEye }
     shader.uniforms.rings = { value: roadRings }
+    shader.uniforms.gate = gate
+    shader.uniforms.gateFace = sign
     shader.fragmentShader =
       `uniform vec3 eye;uniform sampler2D skyline;uniform samplerCube clouds;
+       uniform float gate;uniform sampler2D gateFace;
        uniform vec2 rings[${roadRings.length}];\n` +
       shader.fragmentShader.replace(
         '#include <opaque_fragment>',
@@ -136,6 +248,12 @@ function roadPaint(clouds: T.CubeTexture) {
     vec3 reflection = mix(sky, trees.rgb, trees.a*(1.-smoothstep(8.,12.,h)));
     // Intersect the reflected sight line with each nearby pickup's plane.
     float ahead = d-eye.z;
+    if (ahead>0. && d<gate && gate-eye.z<100.) {
+      float t = (gate-eye.z)/ahead;
+      vec2 uv = vec2(.5+(eye.x+t*(x-eye.x))/16.,(.1+(t-1.)*eye.y*.1));
+      vec4 panel = texture2D(gateFace,uv,1.8);
+      reflection = mix(reflection,panel.rgb,panel.a*(1.-smoothstep(65.,100.,gate-eye.z)));
+    }
     if (ahead>0. && ahead<40.) {
       float gold = 0.;
       for(int i=0; i<${roadRings.length}; i++){
@@ -153,7 +271,14 @@ function roadPaint(clouds: T.CubeTexture) {
     #include <opaque_fragment>`,
       )
   }
-  return road
+  return {
+    road,
+    update(distance: number) {
+      const i = checkpoints.findIndex((d) => d >= distance)
+      gate.value = checkpoints[i]
+      sign.value = arches[i]
+    },
+  }
 }
 const strip = new T.MeshLambertMaterial({ side: T.DoubleSide, vertexColors: true })
 const sign = new T.MeshBasicMaterial({
@@ -342,7 +467,10 @@ function sunGate(b: Batches, d: number, r: number) {
 }
 export function track(scene: T.Scene, clouds: T.CubeTexture) {
   const b = new Batches()
-  const road = roadPaint(clouds)
+  const paint = roadPaint(
+    clouds,
+    checkpoints.map((d, i) => timingArch(scene, d, i)),
+  )
   for (const [a, z] of [
     [-28, flights[0]],
     [flights[0] + flightLength, flights[1]],
@@ -358,7 +486,7 @@ export function track(scene: T.Scene, clouds: T.CubeTexture) {
           [-5.5, 0],
           [5.5, 0],
         ],
-        road,
+        paint.road,
       )
       for (const k of [-1, 1]) {
         ribbon(
@@ -503,7 +631,9 @@ export function track(scene: T.Scene, clouds: T.CubeTexture) {
       ],
       true,
     )
-    for (let i = 4; i < railLength; i += 8) {
+    for (let i = 4; i < railLength; i += 4) {
+      const launchZone = i >= railLength - 40
+      if (!launchZone && i % 8 !== 4) continue
       const f = frame(s + i),
         o = rail(i)
       const q = f.q
@@ -513,7 +643,19 @@ export function track(scene: T.Scene, clouds: T.CubeTexture) {
             new T.Euler(Math.atan(o.slope * 0.5), -Math.atan(o.slope), 0, 'YXZ'),
           ),
         )
-      b.add(box, f.at(o.x, o.y + 0.055), [0.094, 0.012, 1.45], '#fffcc4', q, solid)
+      b.add(
+        box,
+        f.at(o.x, o.y + 0.058),
+        launchZone ? [0.16, 0.02, 1.9] : [0.094, 0.012, 1.45],
+        launchZone ? '#66ffff' : '#fffcc4',
+        q,
+        solid,
+      )
+      if (launchZone) {
+        for (const side of [-1, 1]) {
+          b.add(box, f.at(o.x + side * 0.52, o.y + 0.1), [0.08, 0.05, 1.75], '#39f6ff', q, solid)
+        }
+      }
       if (i % 16 === 12) {
         b.add(box, f.at(o.x, o.y - 0.26), [1.07, 0.43, 0.62], '#a84214', q)
         b.beam(f.at(5, -0.5), f.at(o.x, o.y - 0.27), 0.3, '#ffc363')
@@ -523,7 +665,6 @@ export function track(scene: T.Scene, clouds: T.CubeTexture) {
   const hoops = airGates.map(({ d, x }) => hoop(b, d, x))
   sunGate(b, 83, 7.5)
   sunGate(b, flights[1] + 52, 11.5)
-  sunGate(b, finish, 8)
   const flag = new T.MeshBasicMaterial({
     map: canvasMap(512, 128, (c) => {
       for (let x = 0; x < 16; x++)
@@ -535,6 +676,25 @@ export function track(scene: T.Scene, clouds: T.CubeTexture) {
   })
   const end = frame(finish)
   b.add(box, end.at(0, 0.04), [11, 0.07, 2.8], 'white', end.q, flag)
+  for (const side of [-1, 1]) {
+    for (const offset of [14, 28, 42]) {
+      const f = frame(finish - offset)
+      const base = f.at(side * 5.84, 0.18)
+      const tip = f.at(side * 6.34, 4.6)
+      b.beam(base, tip, 0.72, '#b72b32', box)
+      b.beam(f.at(side * 5.53, 0.24), f.at(side * 6.03, 4.55), 0.48, '#11213a', box)
+      const front = new V(0, 0, 0.24).applyQuaternion(f.q)
+      b.beam(
+        f.at(side * 5.45, 0.63).add(front),
+        f.at(side * 5.86, 4.18).add(front),
+        0.16,
+        '#64ffff',
+        box,
+        solid,
+      )
+      b.add(box, tip, [0.9, 0.42, 0.8], '#ffbd25', f.q)
+    }
+  }
   b.build(scene)
   let collision: { d: number; at: number; impact: number } | undefined
   return {
@@ -542,6 +702,7 @@ export function track(scene: T.Scene, clouds: T.CubeTexture) {
       collision = { d, at, impact: x / barriers.get(d)!.scale.x }
     },
     update(now: number, distance: number) {
+      paint.update(distance)
       // Let the camera pass through the rim when the rider misses the centre.
       for (const hoop of hoops) {
         const opacity = 1 - smoothstep(distance - hoop.d, 0, 5)

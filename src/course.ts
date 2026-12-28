@@ -56,6 +56,7 @@ const points = path.getSpacedPoints(Math.round(length * 2))
 const peak = points.findIndex((p) => p.y > 73.95)
 const crest = peak / 2 - 40
 export const loopStart = Math.round(crest - 36 * PI)
+export const checkpoints = [flights[0] - 64, loopStart + 246, flights[1] - 47, finish]
 // Steepen the first gap by trading horizontal travel for vertical travel.
 // Keep the original race distances so the approach, gates and landing stay in sync.
 const [dive, soar] = flights
@@ -98,7 +99,7 @@ points.forEach((p, i) => {
   )
 })
 export function frame(d: number) {
-  const u = (d + 40) * 2,
+  const u = clamp((d + 40) * 2, 0, points.length - 1.001),
     i = Math.floor(u)
   const p = points[i].clone().lerp(points[i + 1], u - i)
   const q = frames[i].clone().slerp(frames[i + 1], u - i)

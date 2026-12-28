@@ -35,6 +35,7 @@
         </div>
         <div id="line"><div id="progress"></div></div>
         <div id="zone">云 樱 峡 谷</div>
+        <div id="split" hidden><span></span><b></b></div>
       </div>
       <div id="tools">
         <button id="sound" aria-label="关闭音效">
@@ -48,6 +49,12 @@
           <svg viewBox="0 0 24 24"><path stroke-width="4" d="M8 6V18M16 6V18" /></svg>
         </button>
       </div>
+      <button id="ghost" aria-label="显示影车" aria-pressed="true" title="显示或隐藏影车 (G)" hidden>
+        <svg viewBox="0 0 24 24">
+          <path d="M4 20V10a8 8 0 0 1 16 0v10l-4-3-4 3-4-3zM9 9v2m6-2v2" />
+        </svg>
+        <span></span>
+      </button>
       <div id="notice"></div>
       <div id="keys">
         <span><kbd>A</kbd><kbd>D</kbd> 转向</span><span><kbd>SPACE</kbd> 跳跃</span
@@ -59,15 +66,30 @@
       </div>
       <button id="start" class="action"><span>开始冲刺</span><i></i></button>
       <div id="touch">
-        <button data-key="ArrowLeft">◀</button><button data-key="ArrowRight">▶</button
-        ><button data-key="ShiftLeft">加速</button><button data-key="Space">跳跃</button>
+        <div id="steer">
+          <button data-steer="ArrowLeft" aria-label="向左">◀</button
+          ><button data-steer="ArrowRight" aria-label="向右">▶</button>
+        </div>
+        <button data-key="ShiftLeft">加速</button><button data-key="Space">跳跃</button>
       </div>
     </div>
     <div id="overlay">
       <section>
         <div class="label">SOLO RUNNING</div>
+        <div id="rank"></div>
         <h1 id="heading"></h1>
         <p id="result"></p>
+        <table id="splits">
+          <thead>
+            <tr>
+              <th>赛段</th>
+              <th>用时</th>
+              <th>累计</th>
+              <th>较原最佳</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
         <button id="continue" class="action"><span>继续比赛</span><i></i></button
         ><button id="restart">重新开始</button>
       </section>

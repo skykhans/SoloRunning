@@ -4,6 +4,7 @@ import {
   arc,
   frame,
   finish,
+  checkpoints,
   branches,
   walls,
   pads,
@@ -11,6 +12,7 @@ import {
   railLength,
   loopStart,
   sin,
+  cos,
   PI,
   lerp,
   clamp,
@@ -25,7 +27,8 @@ import { sky } from './art'
 import { noise } from './nature'
 import { landscape } from './landscape'
 import { track, roadEye, roadRings, ringHeight } from './track'
-import { pilot, petals, slipstream } from './pilot'
+import { pilot, ghostCraft, petals, slipstream } from './pilot'
+import { createAudio } from './audio'
 
 const el = (id: string) => document.getElementById(id)!
 const scene = new T.Scene(),
@@ -40,7 +43,10 @@ function resize() {
   camera.updateProjectionMatrix()
 }
 resize()
-window.addEventListener('resize', resize)
+window.addEventListener('resize', () => {
+  resize()
+  if (mode === 'paused' || mode === 'done') renderer.render(scene, camera)
+})
 scene.fog = new T.FogExp2(0xbddfff, 0.00495)
 const sun = new T.DirectionalLight(0xfff2dc, 2.09)
 const sunlight = new V(-85, 93, -42)
@@ -84,6 +90,7 @@ const skyMap = new T.WebGLCubeRenderTarget(384, {
 new T.CubeCamera(1, 680, skyMap).update(renderer, scene)
 const updateLandscape = landscape(scene),
   player = pilot(scene),
+  ghost = ghostCraft(scene),
   drift = petals(scene)
 const barriers = track(scene, skyMap.texture)
 scene.add(camera)
@@ -142,37 +149,51 @@ function renderCoins() {
   coins.count = trim.count = i
   coins.instanceMatrix.needsUpdate = trim.instanceMatrix.needsUpdate = true
 }
-let audio: AudioContext | undefined,
-  muted = false
-function sound(freq: number, duration = 0.12, end = freq * 1.5) {
-  if (muted || !audio) return
-  const osc = audio.createOscillator(),
-    g = audio.createGain(),
-    now = audio.currentTime
-  osc.frequency.setValueAtTime(freq, now)
-  osc.frequency.exponentialRampToValueAtTime(end, now + duration)
-  g.gain.setValueAtTime(0.063, now)
-  g.gain.exponentialRampToValueAtTime(0.0001, now + duration)
-  osc.connect(g).connect(audio.destination)
-  osc.start()
-  osc.stop(now + duration)
+
+const sfx = createAudio()
+const ghostStep = 0.1
+type GhostData = { time: number; samples: number[] }
+const bestKey = 'solo-running-valley-best'
+const ghostKey = `${bestKey}-ghost`
+
+let bestGhost: GhostData | null = JSON.parse(localStorage.getItem(ghostKey) ?? 'null')
+const ghostToggle = el('ghost')
+const gap = ghostToggle.querySelector('span')!
+let showGhost = true
+function showGhostTime() {
+  ghostToggle.hidden = !bestGhost
+  if (bestGhost) gap.textContent = showGhost ? `影车 ${format(bestGhost.time)}` : '影车已关'
 }
+ghostToggle.onclick = () => {
+  showGhost = !showGhost
+  ghostToggle.ariaPressed = String(showGhost)
+  showGhostTime()
+}
+let recording: number[] = []
+let nextSampleAt = 0
+
 const blank = () => ({
   d: 0,
   x: 0,
   height: 0,
   jump: 0,
+  jumpBuffer: 0,
   velocity: 0,
   speed: 0,
   steer: 0,
   followX: 0,
   landing: 0,
+  shake: 0,
   clock: 0,
+  splits: [] as number[],
   charge: 1,
+  turboing: false,
   boost: 0,
   hit: 0,
+  hits: 0,
   count: 0,
   streak: 0,
+  maxStreak: 0,
   rail: -1,
   entryOffset: 0,
   launch: false,
@@ -181,38 +202,109 @@ const blank = () => ({
 })
 let run = blank(),
   time = 0,
+  readyMix = 1,
   mode: 'ready' | 'running' | 'paused' | 'done' = 'ready'
 const keys = new Set<string>()
-const format = (t: number) => `${Math.floor(t / 60)}:${(t % 60).toFixed(3).padStart(6, '0')}`
-const bestKey = 'solo-running-valley-best'
+const milliseconds = (t: number) => Math.round(t * 1000)
+function format(t: number) {
+  const ms = milliseconds(t)
+  return `${Math.floor(ms / 60000)}:${((ms % 60000) / 1000).toFixed(3).padStart(6, '0')}`
+}
+showGhostTime()
+const split = el('split')
+const rows = document.querySelector<HTMLTableSectionElement>('#splits tbody')!
+const splitName = (i: number) => (checkpoints[i] === finish ? '终点' : `分段 0${i + 1}`)
+for (const d of checkpoints.slice(0, -1)) {
+  const mark = document.createElement('i')
+  mark.style.left = `${(d / finish) * 100}%`
+  el('line').append(mark)
+}
+let reference: number[] = []
+function showDelta(node: Element, i: number) {
+  const best = reference[i]
+  const ms = best ? milliseconds(run.splits[i]) - milliseconds(best) : 0
+  node.textContent = best ? `${ms > 0 ? '+' : ''}${(ms / 1000).toFixed(3)}` : '—'
+  node.className = ms < 0 ? 'ahead' : ms > 0 ? 'behind' : ''
+}
+function recordSplit(t: number) {
+  const i = run.splits.length
+  run.splits.push(milliseconds(t) / 1000)
+  if (checkpoints[i] === finish) return
+  split.children[0].textContent = `${splitName(i)}　${format(t)}`
+  showDelta(split.children[1], i)
+  split.children[1].toggleAttribute('hidden', !reference[i])
+  const ahead = !reference[i] || milliseconds(run.splits[i]) <= milliseconds(reference[i])
+  sfx.split(ahead)
+}
+function evaluateRank(clock: number, count: number, hits: number) {
+  const score = clock - count * 0.035 + hits * 1.4
+  if (score <= 43) return 'S 级 · 传说疾风'
+  if (score <= 47.5) return 'A 级 · 云樱王牌'
+  if (score <= 52.5) return 'B 级 · 峡谷飞燕'
+  return 'C 级 · 初入云海'
+}
+function finishRace() {
+  const best = reference[checkpoints.length - 1]
+  const record = !best || run.clock < best
+  sfx.finish(record)
+  if (record) {
+    localStorage.setItem(bestKey, String(run.clock))
+    localStorage.setItem(`${bestKey}-splits`, JSON.stringify(run.splits.slice(0, -1)))
+  }
+  // A best time from an earlier version may not have a replay.
+  if (!bestGhost || run.clock < bestGhost.time) {
+    recording.push(finish, run.x, run.height)
+    bestGhost = { time: run.clock, samples: recording }
+    localStorage.setItem(ghostKey, JSON.stringify(bestGhost))
+  }
+  el('rank').textContent = evaluateRank(run.clock, run.count, run.hits) + (run.hits === 0 ? ' · 零失误' : '')
+  el('heading').textContent = record ? '新的纪录！' : '冲线成功！'
+  el('result').textContent += `\n个人最佳　${format(record ? run.clock : best)}`
+  rows.replaceChildren()
+  run.splits.forEach((t, i) => {
+    const row = rows.insertRow()
+    row.insertCell().textContent = splitName(i)
+    row.insertCell().textContent = format(t - (run.splits[i - 1] ?? 0))
+    row.insertCell().textContent = format(t)
+    showDelta(row.insertCell(), i)
+  })
+}
 function state(next: typeof mode) {
   mode = next
   document.body.dataset.mode = mode
   keys.clear()
+  sfx.setMode(mode)
   if (mode === 'done' || mode === 'paused') {
-    const best = Number(localStorage.getItem(bestKey)),
-      record = mode === 'done' && (!best || run.clock < best)
-    if (record) localStorage.setItem(bestKey, String(run.clock))
-    el('heading').textContent = mode === 'paused' ? '比赛暂停' : record ? '新的纪录！' : '冲线成功！'
     el('result').textContent =
-      `${format(run.clock)}　·　金环 ${run.count}　·　${Math.floor(run.d * 2)} m` +
-      (mode === 'paused'
-        ? '\nA / D 转向　空格跳跃　Shift 加速'
-        : `\n个人最佳　${format(record ? run.clock : best)}`)
+      mode === 'done'
+        ? `${format(run.clock)}　·　金环 ${run.count}　·　最高连击 ×${run.maxStreak}`
+        : `${format(run.clock)}　·　金环 ${run.count}　·　${Math.floor(run.d * 2)} m`
+    if (mode === 'done') finishRace()
+    else {
+      el('rank').textContent = ''
+      el('heading').textContent = '比赛暂停'
+      el('result').textContent += matchMedia('(pointer: coarse)').matches
+        ? '\n左侧滑动转向　右侧加速和跳跃'
+        : '\nA / D 转向　空格跳跃　Shift 加速'
+    }
   }
 }
 function start() {
-  audio ??= new AudioContext()
-  audio.resume()
-  if (mode !== 'paused') {
+  const fresh = mode !== 'paused' || !run.clock
+  if (fresh) {
     run = blank()
+    recording = [0, 0, 0]
+    nextSampleAt = ghostStep
+    showGhostTime()
+    reference = JSON.parse(localStorage.getItem(`${bestKey}-splits`) ?? '[]')
+    reference[checkpoints.length - 1] = Number(localStorage.getItem(bestKey))
     player.reset()
     camera.fov = camera.aspect < 1 ? 76 : 63
     barriers.reset()
     for (const a of jewels) a.taken = false
   }
   state('running')
-  sound(330, 0.36, 1280)
+  if (fresh) sfx.start()
 }
 function pause() {
   if (mode === 'running') state('paused')
@@ -225,7 +317,26 @@ function notice(text: string, life: number) {
 function canLaunch() {
   return run.rail >= 0 && run.d - run.rail >= railLength - 40
 }
+function triggerJumpOrLaunch() {
+  if (canLaunch() && !run.launch) {
+    run.launch = true
+    run.jumpBuffer = 0
+    sfx.chargeLaunch()
+    return true
+  }
+  if (run.jump === 0 && run.rail < 0 && !arc(run.d)) {
+    run.velocity = 13
+    run.jumpBuffer = 0
+    sfx.jump()
+    return true
+  }
+  return false
+}
 function press(key: string) {
+  if (key === 'KeyG' && bestGhost) {
+    ghostToggle.click()
+    return
+  }
   if (key === 'Escape' || key === 'KeyP') {
     pause()
     return
@@ -240,13 +351,8 @@ function press(key: string) {
   }
   keys.add(key)
   if (key !== 'Space') return
-  if (canLaunch() && !run.launch) {
-    run.launch = true
-    sound(440, 0.2, 1100)
-  } else if (run.jump === 0 && run.rail < 0 && !arc(run.d)) {
-    run.velocity = 13
-    sound(310, 0.24, 720)
-  }
+  run.jumpBuffer = 0.14
+  triggerJumpOrLaunch()
 }
 el('start').onclick = el('continue').onclick = start
 function restart() {
@@ -260,10 +366,9 @@ el('pause').onclick = () => {
   } else pause()
 }
 el('sound').onclick = () => {
-  muted = !muted
-  el('sound').classList.toggle('muted', muted)
-  el('sound').ariaLabel = muted ? '开启音效' : '关闭音效'
-  sound(700)
+  const isMuted = sfx.toggleMute()
+  el('sound').classList.toggle('muted', isMuted)
+  el('sound').ariaLabel = isMuted ? '开启音效' : '关闭音效'
 }
 window.addEventListener('keydown', (e) => {
   if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault()
@@ -276,23 +381,78 @@ window.addEventListener('blur', () => {
 for (const button of document.querySelectorAll<HTMLElement>('[data-key]')) {
   button.onpointerdown = (e) => {
     button.setPointerCapture(e.pointerId)
+    button.classList.add('held')
     press(button.dataset.key!)
   }
-  button.onlostpointercapture = () => keys.delete(button.dataset.key!)
+  button.onlostpointercapture = () => {
+    button.classList.remove('held')
+    keys.delete(button.dataset.key!)
+  }
+}
+const steerPad = document.getElementById('steer')
+if (steerPad) {
+  const steerBtns = steerPad.querySelectorAll<HTMLElement>('[data-steer]')
+  const applySteer = (clientX: number) => {
+    const rect = steerPad.getBoundingClientRect()
+    const goRight = clientX >= rect.left + rect.width / 2
+    keys.delete(goRight ? 'ArrowLeft' : 'ArrowRight')
+    keys.add(goRight ? 'ArrowRight' : 'ArrowLeft')
+    steerBtns[0]?.classList.toggle('held', !goRight)
+    steerBtns[1]?.classList.toggle('held', goRight)
+  }
+  steerPad.onpointerdown = (e) => {
+    steerPad.setPointerCapture(e.pointerId)
+    applySteer(e.clientX)
+  }
+  steerPad.onpointermove = (e) => {
+    if (steerPad.hasPointerCapture(e.pointerId)) applySteer(e.clientX)
+  }
+  steerPad.onlostpointercapture = () => {
+    keys.delete('ArrowLeft')
+    keys.delete('ArrowRight')
+    steerBtns.forEach((b) => b.classList.remove('held'))
+  }
 }
 function update(dt: number) {
   const r = run,
-    prev = r.d
+    prev = r.d,
+    prevClock = r.clock,
+    prevX = r.x,
+    prevHeight = r.height
   r.clock += dt
   r.hit = Math.max(0, r.hit - dt)
   r.boost = Math.max(0, r.boost - dt)
+  r.shake = Math.max(0, r.shake - dt * 2.4)
+  r.jumpBuffer = Math.max(0, r.jumpBuffer - dt)
+
   const holding = keys.has('ShiftLeft') || keys.has('ShiftRight')
-  const turbo = holding && r.charge > 0 && r.hit === 0 && !r.boost && r.rail < 0 && !arc(r.d)
-  r.charge = clamp(r.charge + (turbo ? -0.32 : holding ? 0 : 0.033) * dt, 0, 1)
-  const fast = turbo || r.boost > 0 || r.rail >= 0 || arc(r.d) > 0
+  const canTurbo = r.hit === 0 && r.boost === 0 && r.rail < 0 && !arc(r.d)
+  if (holding && canTurbo) {
+    r.turboing = r.turboing ? r.charge > 0 : r.charge >= 0.08
+  } else {
+    r.turboing = false
+  }
+  const regen = 0.036 + Math.min(r.streak, 40) * 0.0005
+  if (r.turboing) {
+    r.charge = clamp(r.charge - 0.32 * dt, 0, 1)
+  } else if (!holding || !canTurbo) {
+    r.charge = clamp(r.charge + regen * dt, 0, 1)
+  }
+
+  const fast = r.turboing || r.boost > 0 || r.rail >= 0 || arc(r.d) > 0
   r.speed = lerp(r.speed, r.hit > 0 ? 17 : fast ? 49 : 39, 1 - Math.exp(-3 * dt))
-  r.d = Math.min(finish, r.d + r.speed * dt)
+  r.d += r.speed * dt
   const crossed = (s: number) => prev < s && r.d >= s
+  const next = checkpoints[r.splits.length]
+  if (next !== undefined && crossed(next)) {
+    // Interpolate the crossing within this physics step, including the finish.
+    const t = r.clock - (r.d - next) / r.speed
+    recordSplit(t)
+    if (next === finish) {
+      r.d = finish
+      r.clock = t
+    }
+  }
   const left = keys.has('KeyA') || keys.has('ArrowLeft'),
     right = keys.has('KeyD') || keys.has('ArrowRight')
   r.steer = lerp(r.steer, r.rail >= 0 ? 0 : +right - +left, 1 - Math.exp(-16 * dt))
@@ -303,15 +463,23 @@ function update(dt: number) {
   if (!r.jump) r.velocity = 0
   if (jumping && !r.jump) r.launch = false
   r.landing = Math.max(0, r.landing - dt)
-  if ((jumping && !r.jump && !arc(r.d)) || flights.some((s) => crossed(s + flightLength))) r.landing = 0.32
+  const flightLanded = flights.some((s) => crossed(s + flightLength))
+  if ((jumping && !r.jump && !arc(r.d)) || flightLanded) {
+    r.landing = 0.32
+    r.shake = Math.max(r.shake, flightLanded ? 0.24 : 0.14)
+    sfx.land(flightLanded)
+  }
   r.height = r.jump + arc(r.d)
+  if (r.jumpBuffer > 0) triggerJumpOrLaunch()
+
   for (const s of branches) {
     if (crossed(s) && r.x > 2.45) {
       r.rail = s
       r.entryOffset = r.x - rail(0).x
       if (!r.jump) {
+        r.shake = Math.max(r.shake, 0.18)
         notice('滑轨加速！', 1)
-        sound(500, 0.36, 1550)
+        sfx.rail()
       }
     }
   }
@@ -323,9 +491,10 @@ function update(dt: number) {
         r.velocity = 13
         r.jump = r.height = 0.1
         r.boost = 1.45
+        r.shake = Math.max(r.shake, 0.3)
         player.burst(time, false)
         notice('翻滚加速！', 0.7)
-        sound(210, 0.48, 1320)
+        sfx.launch()
       }
     } else {
       const o = rail(distance)
@@ -334,10 +503,11 @@ function update(dt: number) {
       if (r.jump && r.velocity < 0 && r.jump <= surface) {
         r.jump = r.velocity = 0
         r.landing = 0.22
+        r.shake = Math.max(r.shake, 0.22)
         r.count += 5
         player.burst(time, false)
         notice('跳上滑轨  +5  ·  加速', 1)
-        sound(640, 0.36, 1860)
+        sfx.railHop()
       }
       r.height = Math.max(surface, r.jump)
     }
@@ -347,31 +517,63 @@ function update(dt: number) {
     if (crossed(gate.d) && Math.abs(r.x - gate.x) < 1.55) {
       r.count += 3
       r.boost = 1.8
+      r.charge = Math.min(1, r.charge + 0.15)
+      r.shake = Math.max(r.shake, 0.28)
       player.burst(time, false)
       notice('精准穿环  +3  ·  加速', 0.62)
-      sound(620, 0.35, 1860)
+      sfx.gate()
     }
   }
   for (const s of pads)
     if (crossed(s) && Math.abs(r.x) < 2.5 && r.height < 0.42) {
       r.boost = 1.38
+      r.shake = Math.max(r.shake, 0.26)
       notice('OVERDRIVE!', 0.72)
-      sound(125, 0.5, 850)
+      sfx.pad()
     }
   for (const [d, x] of walls) {
-    if (!crossed(d) || Math.abs(x - r.x) >= 3.53) continue
+    if (!crossed(d)) continue
+    const dx = Math.abs(x - r.x)
+    if (dx >= 3.53) {
+      if (dx < 4.45 && r.height < 1.26) {
+        r.charge = Math.min(1, r.charge + 0.1)
+        r.count++
+        r.streak++
+        r.maxStreak = Math.max(r.maxStreak, r.streak)
+        r.shake = Math.max(r.shake, 0.1)
+        player.burst(time, false)
+        notice('极限闪避  +1  ·  充能', 0.7)
+        sfx.nearMiss()
+      }
+      continue
+    }
     if (r.height >= 1.26) {
-      if (r.jump > 0) notice('漂亮跳跃！', 0.75)
+      if (r.jump > 0) {
+        if (r.height < 2.35) {
+          r.charge = Math.min(1, r.charge + 0.08)
+          r.count++
+          r.streak++
+          r.maxStreak = Math.max(r.maxStreak, r.streak)
+          player.burst(time, false)
+          notice('漂亮跳跃  +1  ·  充能', 0.75)
+          sfx.nearMiss()
+        } else {
+          notice('漂亮跳跃！', 0.75)
+        }
+      }
       continue
     }
     r.speed = 14
     r.hit = 0.63
+    r.hits++
+    r.shake = 0.72
     player.burst(time, true)
     barriers.hit(d, r.clock, r.x - x)
     r.streak = 0
     r.boost = 0
+    r.turboing = false
     notice('碰撞减速', 0.65)
-    sound(160, 0.34, 31)
+    sfx.hit()
   }
   for (const a of jewels) {
     if (
@@ -385,13 +587,21 @@ function update(dt: number) {
     player.burst(time, false)
     r.count++
     r.streak++
+    r.maxStreak = Math.max(r.maxStreak, r.streak)
     r.charge = Math.min(1, r.charge + 0.032)
-    sound(740 + 40 * (r.streak % 7))
+    sfx.coin(r.streak)
   }
-  if (r.d === finish) {
-    sound(440, 0.73, 2200)
-    state('done')
+  // The last interval ends at the finish line and can be shorter than ghostStep.
+  if (r.clock > nextSampleAt) {
+    const fraction = (nextSampleAt - prevClock) / (r.clock - prevClock)
+    recording.push(
+      Math.round(lerp(prev, r.d, fraction) * 100) / 100,
+      Math.round(lerp(prevX, r.x, fraction) * 100) / 100,
+      Math.round(lerp(prevHeight, r.height, fraction) * 100) / 100,
+    )
+    nextSampleAt = (recording.length / 3) * ghostStep
   }
+  if (r.d === finish) state('done')
 }
 const forward = new V(0, 0, -1)
 let lastCount = 0
@@ -408,6 +618,8 @@ function render(dt: number) {
   const pitch = Math.atan((arc(r.d + 6) - arc(r.d - 6)) / 12) + r.velocity * 0.012
   const slope = r.rail >= 0 ? rail(r.d - r.rail).slope : 0
   const roll = r.launch && r.rail < 0 ? 2 * PI * smoothstep(-r.velocity, -11, 11) : 0
+  const overdrive = r.turboing || r.boost > 0 ? 1 : 0
+  readyMix = lerp(readyMix, mode === 'ready' ? 1 : 0, 1 - Math.exp(-dt * 4.5))
 
   // Rotate around the rider in the banked road frame, looking past the crest before the descent.
   const dir = forward.clone().applyQuaternion(f.q)
@@ -421,25 +633,34 @@ function render(dt: number) {
   const ascent = r.d - flights[1]
   const air = Math.max(dive, smoothstep(ascent, -12, 26) * (1 - smoothstep(ascent, 68, flightLength)))
   const tilt = Math.atan((arc(r.d + 19) - arc(r.d - 7)) / 26) - air * 0.1 + slope * 0.32
-  const back = (portrait ? 9.1 : 6.85) + turbo * 0.48 + air * 0.54
+  const back = (portrait ? 9.1 : 6.85) + turbo * 0.48 + air * 0.54 - readyMix * 0.75
   const bounce = r.landing * sin((2 * PI * r.landing) / 0.32)
-  const elevation = 2.38 + air * 0.55 - r.jump * 0.26 + bounce
+  const elevation = 2.38 + air * 0.55 - r.jump * 0.26 + bounce + readyMix * (0.28 + 0.22 * cos(time * 0.7))
   const pivot = f.at(portrait ? lerp(r.followX, r.x, 0.4) : r.followX * 0.93, r.height + 1.04)
   const view = dir.clone().applyAxisAngle(f.x, tilt)
   const vertical = f.y.clone().applyAxisAngle(f.x, tilt)
-  camera.position.copy(pivot).addScaledVector(view, -back).addScaledVector(vertical, elevation)
-  camera.up.copy(vertical).applyAxisAngle(view, r.steer * 0.06)
+  const trauma = r.shake * r.shake
+  camera.position
+    .copy(pivot)
+    .addScaledVector(view, -back)
+    .addScaledVector(vertical, elevation + trauma * 0.22 * cos(time * 53))
+    .addScaledVector(f.x, readyMix * 2.15 * sin(time * 0.48) + trauma * 0.28 * sin(time * 67))
+  camera.up.copy(vertical).applyAxisAngle(view, r.steer * 0.06 + trauma * 0.03 * sin(time * 47))
   camera.lookAt(
     pivot
       .addScaledVector(view, 10)
-      .addScaledVector(vertical, -0.58 + air * 0.62)
-      .addScaledVector(f.x, turn * 0.64 + (r.x - r.followX) * 0.65 + slope * 5),
+      .addScaledVector(vertical, -0.58 + air * 0.62 + readyMix * 0.35)
+      .addScaledVector(
+        f.x,
+        turn * 0.64 + (r.x - r.followX) * 0.65 + slope * 5 - readyMix * 0.6 * sin(time * 0.48),
+      ),
   )
   const fov = (portrait ? 76 : 63) + running * 7 + clamp(r.speed - 39, 0, 10) * 0.92
   camera.fov = mode === 'ready' ? fov : lerp(camera.fov, fov, 1 - Math.exp(-dt * 6))
   camera.updateProjectionMatrix()
-  player.animate(time, camera.position, {
+  const motion = {
     speed: running,
+    overdrive: Math.max(turbo, overdrive),
     steer: r.steer,
     air: r.height,
     hit: r.hit,
@@ -447,7 +668,44 @@ function render(dt: number) {
     slope,
     grinding: r.rail >= 0 && !r.jump,
     roll,
-  })
+  }
+  player.animate(time, camera.position, motion)
+  if (mode === 'running') sfx.update(motion)
+
+  if (mode === 'running' && showGhost && bestGhost && r.clock < bestGhost.time) {
+    const s = bestGhost.samples,
+      total = s.length / 3 - 1,
+      idx = Math.min(Math.floor(r.clock / ghostStep), total - 1),
+      start = idx * ghostStep,
+      frac = (r.clock - start) / Math.min(ghostStep, bestGhost.time - start),
+      base = idx * 3
+    const gd = lerp(s[base], s[base + 3], frac),
+      gx = lerp(s[base + 1], s[base + 4], frac),
+      gh = lerp(s[base + 2], s[base + 5], frac)
+    const meters = Math.round((r.d - gd) * 2)
+    const label = meters ? `${meters > 0 ? '领先' : '落后'} ${Math.abs(meters)} m` : '与影车并行'
+    if (gap.textContent !== label) gap.textContent = label
+    const gf = frame(gd)
+    ghost.root.position.copy(gf.at(gx, gh))
+    ghost.root.quaternion.copy(gf.q)
+    const lateral = clamp((s[base + 4] - s[base + 1]) * 0.35, -0.35, 0.35)
+    ghost.body.rotation.set(Math.atan((arc(gd + 5) - arc(gd - 5)) / 10), -lateral * 0.8, -lateral)
+    const distPlayer = ghost.root.position.distanceTo(player.root.position)
+    const distCam = ghost.root.position.distanceTo(camera.position)
+    const vis =
+      0.81 *
+      smoothstep(distPlayer, 1.4, 4.8) *
+      smoothstep(distCam, 2.2, 5.5) *
+      smoothstep(gd - r.d, -2, 0) *
+      (1 - smoothstep(distPlayer, 66, 105)) *
+      (1 - smoothstep(gd, finish - 5, finish))
+    ghost.root.visible = vis > 0.015
+    if (ghost.root.visible) ghost.setOpacity(vis)
+  } else {
+    ghost.root.visible = false
+    if (mode === 'running' && showGhost && bestGhost) gap.textContent = '影车已冲线'
+  }
+
   const eye = camera.position.clone().sub(f.p)
   roadEye.set(eye.dot(f.x), eye.dot(f.y), r.d + eye.dot(dir))
   dome.position.copy(camera.position)
@@ -457,7 +715,7 @@ function render(dt: number) {
   streaks(time, r.speed)
   for (const m of scenery) {
     const s = m.boundingSphere!
-    m.visible = s.center.distanceTo(camera.position) < s.radius + 350
+    m.visible = s.center.distanceTo(camera.position) < s.radius + 485
   }
   if (r.count !== lastCount) {
     el('count').animate(
@@ -469,12 +727,15 @@ function render(dt: number) {
     )
     lastCount = r.count
   }
+  const holdingShift = keys.has('ShiftLeft') || keys.has('ShiftRight')
+  el('tank').dataset.boost = overdrive ? 'on' : holdingShift && r.charge < 0.08 ? 'low' : ''
   el('clock').textContent = format(r.clock)
   el('km').textContent = String(Math.round(r.speed * 7.2))
   el('count').textContent = String(r.count)
   el('combo').textContent = r.streak > 2 ? `×${r.streak}` : ''
   el('fuel').style.width = `${100 * r.charge}%`
   el('progress').style.width = `${(100 * r.d) / finish}%`
+  split.hidden = !r.splits.length || r.clock - r.splits[r.splits.length - 1] > 2.2 || mode === 'done'
   el('zone').textContent =
     r.d < flights[0] - 20
       ? '云 樱 峡 谷'
@@ -501,7 +762,8 @@ function render(dt: number) {
   if (descent > -35 && descent < 1) hint = '对准大环中心 · 穿环加速'
   if (ascent > -48 && r.d < launchPad) hint = '驶上粉色跳台 · 穿越太阳门'
   const message = el('notice')
-  message.className = hint ? (jumpNow ? 'hint jump' : 'hint') : ''
+  const nearGate = (checkpoints[r.splits.length] ?? Infinity) - r.d < 56 && r.clock < r.until
+  message.className = hint || nearGate ? (jumpNow ? 'hint jump' : 'hint') : ''
   message.textContent = hint || (r.clock < r.until ? r.flash : '')
   barriers.update(r.clock, r.d)
   updateShadows(r.d)
