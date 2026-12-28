@@ -23,6 +23,9 @@ import {
   smoothstep,
 } from './course'
 import { Batches, box, canvasMap, solid } from './art'
+import type { riderProjection } from './projection'
+
+type RiderUniforms = ReturnType<typeof riderProjection>['uniforms']
 
 const asphalt = canvasMap(1024, 1024, (c) => {
   const g = c.createLinearGradient(0, 0, 1024, 0)
@@ -192,7 +195,7 @@ function timingArch(scene: T.Scene, distance: number, index: number) {
   scene.add(arch)
   return map
 }
-function roadPaint(clouds: T.CubeTexture, arches: T.Texture[]) {
+function roadPaint(clouds: T.CubeTexture, arches: T.Texture[], rider: RiderUniforms) {
   const gate = { value: checkpoints[0] },
     sign = { value: arches[0] }
   const road = new T.MeshPhongMaterial({
@@ -222,6 +225,7 @@ function roadPaint(clouds: T.CubeTexture, arches: T.Texture[]) {
     }
   })
   road.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, rider)
     shader.uniforms.clouds = { value: clouds }
     shader.uniforms.skyline = { value: skyline }
     shader.uniforms.eye = { value: roadEye }
@@ -231,7 +235,14 @@ function roadPaint(clouds: T.CubeTexture, arches: T.Texture[]) {
     shader.fragmentShader =
       `uniform vec3 eye;uniform sampler2D skyline;uniform samplerCube clouds;
        uniform float gate;uniform sampler2D gateFace;
-       uniform vec2 rings[${roadRings.length}];\n` +
+       uniform vec2 rings[${roadRings.length}];
+       uniform vec4 rider;
+       uniform sampler2D mirrorMap, shadeMap;
+       uniform mat4 mirrorView, shadeView;
+       vec4 projectRider(sampler2D image, vec4 clip, float blur) {
+         if (max(abs(clip.x),abs(clip.y)) >= clip.w) return vec4(0.);
+         return textureLod(image, .5+.5*clip.xy/clip.w, blur);
+       }\n` +
       shader.fragmentShader.replace(
         '#include <opaque_fragment>',
         `
@@ -267,7 +278,21 @@ function roadPaint(clouds: T.CubeTexture, arches: T.Texture[]) {
     }
     float gloss = .22 + .33*pow(1.-clamp(dot(normal,view),0.,1.),3.);
     float weight = (1.-smoothstep(21.,68.,d-eye.z))*(1.-smoothstep(4.56,5.,abs(x)));
+    // Roll off bright sun glints so the lane seams survive on downhill stretches.
+    vec3 highlight = max(outgoingLight-.72,0.);
+    outgoingLight = min(outgoingLight,.72)+highlight/(1.+3.*highlight);
     outgoingLight=mix(outgoingLight,reflection,weight*gloss);
+    if (rider.w >= 0. && abs(d-rider.z)<12.) {
+      // Unwrap the curved road in the rider's local frame. Negative local Z points forward.
+      vec4 local = vec4(x-rider.x, -rider.y, rider.z-d, 1.);
+      float lift = rider.y;
+      float contact = exp(-dot(local.xz,local.xz*vec2(1.1,2.3))-lift*2.);
+      float shadow = projectRider(shadeMap, shadeView*local, 0.65+lift*.65).a*rider.w;
+      outgoingLight *= 1.-vec3(.58,.51,.38)*max(shadow,contact);
+      float blur = .8+.55*abs(local.z)+lift*.38;
+      vec4 paint = projectRider(mirrorMap, mirrorView*local, blur);
+      outgoingLight = mix(outgoingLight,paint.rgb,.56*paint.a*weight/(1.+lift));
+    }
     #include <opaque_fragment>`,
       )
   }
@@ -465,11 +490,12 @@ function sunGate(b: Batches, d: number, r: number) {
     b.add(box, at(1.04, 0.094), [r * 0.067, r * 0.146, r * 0.009], '#77ffff', q, solid)
   }
 }
-export function track(scene: T.Scene, clouds: T.CubeTexture) {
+export function track(scene: T.Scene, clouds: T.CubeTexture, rider: RiderUniforms) {
   const b = new Batches()
   const paint = roadPaint(
     clouds,
     checkpoints.map((d, i) => timingArch(scene, d, i)),
+    rider,
   )
   for (const [a, z] of [
     [-28, flights[0]],

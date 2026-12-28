@@ -248,34 +248,6 @@ export function pilot(scene: T.Scene) {
   const cloth = part(scarf, scarfMat, [0.05, 1.5, 0.54], [1, 1, 1])
   cloth.frustumCulled = false
   part(orb, plasma, [0.04, 1.5, 0.557], [0.123, 0.088, 0.082])
-  const shadow = new T.Mesh(
-    new T.PlaneGeometry(3.6, 3.5),
-    new T.MeshBasicMaterial({
-      transparent: true,
-      map: canvasMap(256, 256, (c) => {
-        function spot(x: number, y: number, w: number, h: number, color: string) {
-          c.save()
-          c.translate(x, y)
-          c.scale(w, h)
-          const g = c.createRadialGradient(0, 0, 0, 0, 0, 1)
-          g.addColorStop(0, color)
-          g.addColorStop(1, color.slice(0, 7) + '00')
-          c.fillStyle = g
-          c.fillRect(-1, -1, 2, 2)
-          c.restore()
-        }
-        spot(128, 126, 126, 94, '#141732a8')
-        for (const x of [69, 187]) {
-          spot(x, 119, 44, 73, '#0a1630f0')
-          spot(x, 53, 28, 53, '#23faffcf')
-        }
-        spot(128, 63, 19, 58, '#6effff99')
-      }),
-      depthWrite: false,
-    }),
-  )
-  shadow.rotation.x = -PI / 2
-  scene.add(shadow)
   const grind = new T.InstancedMesh(new T.OctahedronGeometry(), new T.MeshBasicMaterial(), 30)
   grind.frustumCulled = false
   root.add(grind)
@@ -381,14 +353,13 @@ export function pilot(scene: T.Scene) {
     }
     craft.updateWorldMatrix(true, true)
     exhaust.update(t, speed, eye, heat)
-    shadow.material.opacity = 0.96 / (1 + air * 0.5)
   }
   function reset() {
     heat = 0
     exhaust.reset()
     for (const group of bursts) group.start = -1
   }
-  return { root, shadow, animate, burst, reset }
+  return { root, craft, animate, burst, reset }
 }
 
 export function ghostCraft(scene: T.Scene) {

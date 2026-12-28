@@ -28,13 +28,14 @@ import { noise } from './nature'
 import { landscape } from './landscape'
 import { track, roadEye, roadRings, ringHeight } from './track'
 import { pilot, ghostCraft, petals, slipstream } from './pilot'
+import { riderProjection } from './projection'
 import { createAudio } from './audio'
 
 const el = (id: string) => document.getElementById(id)!
 const scene = new T.Scene(),
   camera = new T.PerspectiveCamera(64, 1, 0.09, 680)
 const renderer = new T.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' })
-renderer.setClearColor(0x96dcff)
+renderer.setClearColor(0, 0)
 document.body.prepend(renderer.domElement)
 function resize() {
   renderer.setPixelRatio(Math.min(devicePixelRatio, 1.6, Math.sqrt(2900000 / (innerWidth * innerHeight))))
@@ -60,7 +61,7 @@ sun.shadow.camera.updateProjectionMatrix()
 sun.shadow.normalBias = 0.056
 sun.shadow.bias = -0.00023
 scene.add(sun.target)
-// Only static objects cast onto the road, so a single map covers several metres of travel.
+// Static scenery uses one shadow map for several metres of travel.
 let shadowSection = -1
 function updateShadows(d: number) {
   const section = Math.floor(d / 12)
@@ -92,7 +93,8 @@ const updateLandscape = landscape(scene),
   player = pilot(scene),
   ghost = ghostCraft(scene),
   drift = petals(scene)
-const barriers = track(scene, skyMap.texture)
+const projection = riderProjection(renderer, scene, player.root, player.craft, sunlight)
+const barriers = track(scene, skyMap.texture, projection.uniforms)
 scene.add(camera)
 const streaks = slipstream(camera)
 const scenery = scene.children.filter(
@@ -611,10 +613,6 @@ function render(dt: number) {
     running = r.speed / 49
   player.root.position.copy(f.at(r.x, r.height))
   player.root.quaternion.copy(f.q)
-  player.shadow.position.copy(f.at(r.x, 0.032))
-  player.shadow.quaternion.copy(f.q)
-  player.shadow.rotateX(-PI / 2)
-  player.shadow.visible = !arc(r.d) && r.rail < 0
   const pitch = Math.atan((arc(r.d + 6) - arc(r.d - 6)) / 12) + r.velocity * 0.012
   const slope = r.rail >= 0 ? rail(r.d - r.rail).slope : 0
   const roll = r.launch && r.rail < 0 ? 2 * PI * smoothstep(-r.velocity, -11, 11) : 0
@@ -633,7 +631,7 @@ function render(dt: number) {
   const ascent = r.d - flights[1]
   const air = Math.max(dive, smoothstep(ascent, -12, 26) * (1 - smoothstep(ascent, 68, flightLength)))
   const tilt = Math.atan((arc(r.d + 19) - arc(r.d - 7)) / 26) - air * 0.1 + slope * 0.32
-  const back = (portrait ? 9.1 : 6.85) + turbo * 0.48 + air * 0.54 - readyMix * 0.75
+  const back = (portrait ? 9.1 : 6.85 + running * 0.62) + turbo * 0.48 + air * 0.54 - readyMix * 0.75
   const bounce = r.landing * sin((2 * PI * r.landing) / 0.32)
   const elevation = 2.38 + air * 0.55 - r.jump * 0.26 + bounce + readyMix * (0.28 + 0.22 * cos(time * 0.7))
   const pivot = f.at(portrait ? lerp(r.followX, r.x, 0.4) : r.followX * 0.93, r.height + 1.04)
@@ -649,7 +647,7 @@ function render(dt: number) {
   camera.lookAt(
     pivot
       .addScaledVector(view, 10)
-      .addScaledVector(vertical, -0.58 + air * 0.62 + readyMix * 0.35)
+      .addScaledVector(vertical, -0.58 + air * 0.62 + readyMix * 0.35 + (portrait ? 0 : running * (1 - air)))
       .addScaledVector(
         f.x,
         turn * 0.64 + (r.x - r.followX) * 0.65 + slope * 5 - readyMix * 0.6 * sin(time * 0.48),
@@ -766,6 +764,7 @@ function render(dt: number) {
   message.className = hint || nearGate ? (jumpNow ? 'hint jump' : 'hint') : ''
   message.textContent = hint || (r.clock < r.until ? r.flash : '')
   barriers.update(r.clock, r.d)
+  projection.update(camera.position, f.y, r.x, r.height, r.d, !arc(r.d) && r.rail < 0)
   updateShadows(r.d)
   renderer.render(scene, camera)
 }
