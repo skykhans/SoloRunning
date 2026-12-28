@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, user-scalable=no, viewport-fit=cover"
+    />
+    <title>Solo Running · 云樱飞驰</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath fill='orange' d='M0 10 5 1H15L20 10 15 19H5Z'/%3E%3C/svg%3E"
+    />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body data-mode="ready">
+    <div id="hud">
+      <div id="stats">
+        <div class="row">
+          <svg class="coin" viewBox="0 0 52 46">
+            <path stroke="#ff9714" stroke-width="10" fill="none" d="M6 24 16 6H36L46 24 36 41H16Z" />
+            <path stroke="#ffe23e" stroke-width="6" fill="none" d="M6 22 16 5H36L46 22 36 39H16Z" />
+            <path stroke="#fff9bf" stroke-width="3" fill="none" d="M5 21 15 4H37L47 21" /></svg
+          ><strong id="count">0</strong><b id="combo"></b>
+        </div>
+        <div id="tank"><div id="fuel"></div></div>
+        <div class="boost">BOOST <kbd>SHIFT</kbd></div>
+      </div>
+      <div id="race">
+        <div class="row">
+          <svg viewBox="0 0 24 24">
+            <circle cx="12" cy="14" r="8" />
+            <path d="M9 2h6m-3 0v4m6 1 2-2m-8 5v4l3 2" /></svg
+          ><strong id="clock">0:00.000</strong>
+        </div>
+        <div id="line"><div id="progress"></div></div>
+        <div id="zone">云 樱 峡 谷</div>
+      </div>
+      <div id="tools">
+        <button id="sound" aria-label="关闭音效">
+          <svg viewBox="0 0 24 24">
+            <path fill="currentColor" stroke="none" d="M2 9H6L12 4V20L6 15H2Z" />
+            <path class="on" d="M15 9Q18 12 15 15M18 6Q24 12 18 18" />
+            <path class="off" d="m16 9 6 6m0-6-6 6" />
+          </svg>
+        </button>
+        <button id="pause" aria-label="暂停">
+          <svg viewBox="0 0 24 24"><path stroke-width="4" d="M8 6V18M16 6V18" /></svg>
+        </button>
+      </div>
+      <div id="notice"></div>
+      <div id="keys">
+        <span><kbd>A</kbd><kbd>D</kbd> 转向</span><span><kbd>SPACE</kbd> 跳跃</span
+        ><span><kbd>SHIFT</kbd> 加速</span>
+      </div>
+      <div id="speed">
+        <strong id="km">0</strong> KM/H
+        <div></div>
+      </div>
+      <button id="start" class="action"><span>开始冲刺</span><i></i></button>
+      <div id="touch">
+        <button data-key="ArrowLeft">◀</button><button data-key="ArrowRight">▶</button
+        ><button data-key="ShiftLeft">加速</button><button data-key="Space">跳跃</button>
+      </div>
+    </div>
+    <div id="overlay">
+      <section>
+        <div class="label">SOLO RUNNING</div>
+        <h1 id="heading"></h1>
+        <p id="result"></p>
+        <button id="continue" class="action"><span>继续比赛</span><i></i></button
+        ><button id="restart">重新开始</button>
+      </section>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

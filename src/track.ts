@@ -1,0 +1,496 @@
+import * as T from 'three'
+import { trees } from './landscape'
+import {
+  frame,
+  finish,
+  flights,
+  flightLength,
+  airGates,
+  pads,
+  walls,
+  branches,
+  rail,
+  railLength,
+  arc,
+  tau,
+  cos,
+  sin,
+  V,
+  range,
+  smoothstep,
+} from './course'
+import { Batches, box, canvasMap, solid } from './art'
+
+const asphalt = canvasMap(1024, 1024, (c) => {
+  const g = c.createLinearGradient(0, 0, 1024, 0)
+  for (const [x, color] of [
+    [0, '#7f7790'],
+    [0.07, '#c2c9d7'],
+    [0.33, '#f7f7f9'],
+    [0.5, '#e7edf6'],
+    [0.67, '#f7f7f9'],
+    [0.93, '#c2c9d7'],
+    [1, '#7f7790'],
+  ] as const)
+    g.addColorStop(x, color)
+  c.fillStyle = g
+  c.fillRect(0, 0, 1024, 1024)
+  for (let i = 0; i < 36000; i++) {
+    c.fillStyle = i % 2 ? '#21295d0a' : '#ffffff30'
+    c.fillRect(range(0, 1024), range(0, 1024), range(0.8, 3), range(0.8, 5))
+  }
+  for (const x of [185, 341, 683, 839]) {
+    c.fillStyle = '#8994a85a'
+    c.fillRect(x, 0, 2, 1024)
+    c.fillStyle = '#ffffff77'
+    c.fillRect(x + 2, 0, 2, 1024)
+  }
+  for (const y of [0, 512]) {
+    c.fillStyle = '#8591a677'
+    c.fillRect(0, y, 1024, 3)
+    c.fillStyle = '#fff'
+    c.fillRect(0, y + 3, 1024, 2)
+  }
+  for (const side of [0, 1]) {
+    c.save()
+    if (side) {
+      c.translate(1024, 0)
+      c.scale(-1, 1)
+    }
+    c.fillStyle = '#ff6c1d'
+    c.fillRect(0, 0, 44, 1024)
+    c.fillStyle = '#fff'
+    c.fillRect(44, 0, 9, 1024)
+    c.fillRect(61, 0, 3, 1024)
+    for (let j = 0; j < 8; j++) {
+      c.fillStyle = '#ffffffcc'
+      c.beginPath()
+      c.moveTo(0, j * 128)
+      c.lineTo(44, j * 128 + 44)
+      c.lineTo(44, j * 128 + 95)
+      c.lineTo(0, j * 128 + 51)
+      c.fill()
+    }
+    for (const y of [42, 554]) {
+      c.fillStyle = '#fff'
+      c.fillRect(78, y, 11, 150)
+    }
+    c.restore()
+  }
+})
+asphalt.wrapT = T.RepeatWrapping
+asphalt.anisotropy = 8
+const road = new T.MeshPhongMaterial({ map: asphalt, specular: 0x939bd4, shininess: 24, side: T.DoubleSide })
+// Project the two roadside skylines into the paint in track coordinates.
+// Baking tree silhouettes keeps reflections to one texture lookup, even in the loop.
+export const roadEye = new V()
+road.onBeforeCompile = (shader) => {
+  const skyline = canvasMap(4096, 256, (c) => {
+    c.fillStyle = '#7dcaff'
+    c.fillRect(0, 0, 4096, 256)
+    for (const { sign, h, d } of trees) {
+      c.save()
+      c.translate(((d + 40) * 4096) / 2500, sign > 0 ? 128 : 256)
+      c.scale(4096 / 2500, -10)
+      c.fillStyle = '#705055'
+      c.fillRect(-0.35, 0, 0.7, h)
+      for (let i = 0; i < 24; i++) {
+        const r = h * range(0.13, 0.42)
+        c.fillStyle = i > 12 ? '#ff98cb' : '#e3498d'
+        c.beginPath()
+        c.arc(range(-0.5, 0.5) * h, range(0.68, 1.05) * h, r, 0, tau)
+        c.fill()
+      }
+      c.fillStyle = '#7db139'
+      c.fillRect(-5, 0, 10, 1.4)
+      c.restore()
+    }
+  })
+  shader.uniforms.skyline = { value: skyline }
+  shader.uniforms.eye = { value: roadEye }
+  shader.fragmentShader =
+    `uniform vec3 eye;uniform sampler2D skyline;\n` +
+    shader.fragmentShader.replace(
+      '#include <opaque_fragment>',
+      `
+    float d = vMapUv.y*11.;
+    float x = (vMapUv.x-.5)*11.;
+    float side = sign(x-eye.x);
+    float ray = (9.-x*side)/max(abs(x-eye.x),.01);
+    float h = ray*eye.y;
+    float along = d+ray*(d-eye.z);
+    vec3 sky = texture2D(skyline,vec2((along+40.)/2500.,clamp(h/25.6,.001,.49)+.5*step(0.,side)),1.6).rgb;
+    vec3 reflection = mix(sky,vec3(.24,.53,1.),smoothstep(8.,12.,h));
+    float weight = (1.-smoothstep(10.,47.,d-eye.z))*(1.-smoothstep(4.72,5.,abs(x)));
+    outgoingLight=mix(outgoingLight,reflection,weight*mix(.32,.12,smoothstep(8.,15.,h)));
+    #include <opaque_fragment>`,
+    )
+}
+const strip = new T.MeshLambertMaterial({ side: T.DoubleSide, vertexColors: true })
+const sign = new T.MeshBasicMaterial({
+  map: canvasMap(64, 128, (c) => {
+    c.fillStyle = '#221934'
+    c.fillRect(0, 0, 64, 128)
+    c.fillStyle = '#ff4835'
+    for (let i = -1; i <= 0; i++) {
+      c.beginPath()
+      c.moveTo(i * 64, 0)
+      c.lineTo(i * 64 + 33, 0)
+      c.lineTo(i * 64 + 91, 128)
+      c.lineTo(i * 64 + 58, 128)
+      c.fill()
+    }
+  }),
+})
+const boost = new T.MeshBasicMaterial({
+  map: canvasMap(256, 512, (c) => {
+    c.fillStyle = '#12324e'
+    c.fillRect(0, 0, 256, 512)
+    c.fillStyle = '#15cdff'
+    c.fillRect(7, 0, 242, 512)
+    c.fillStyle = '#15638a'
+    c.fillRect(13, 0, 230, 512)
+    c.shadowBlur = 19
+    c.shadowColor = '#00ffff'
+    c.lineWidth = 39
+    c.strokeStyle = '#aaffff'
+    for (let i = 0; i < 3; i++) {
+      c.beginPath()
+      c.moveTo(21, 150 + i * 156)
+      c.lineTo(128, 53 + i * 156)
+      c.lineTo(235, 150 + i * 156)
+      c.stroke()
+    }
+  }),
+})
+const launch = new T.MeshBasicMaterial({
+  map: canvasMap(512, 1024, (c) => {
+    const g = c.createLinearGradient(0, 0, 512, 0)
+    for (const [i, color] of ['#a61154', '#ff3589', '#ff83b2', '#ff3589', '#a61154'].entries())
+      g.addColorStop(i / 4, color)
+    c.fillStyle = g
+    c.fillRect(0, 0, 512, 1024)
+    c.shadowColor = '#fff0da'
+    c.shadowBlur = 18
+    c.fillStyle = '#fff4c2'
+    for (const x of [10, 490]) c.fillRect(x, 0, 12, 1024)
+    for (let i = 0; i < 5; i++) {
+      const y = 19 + 196 * i
+      c.beginPath()
+      c.moveTo(45, y + 109)
+      c.lineTo(256, y)
+      c.lineTo(467, y + 109)
+      c.lineTo(467, y + 171)
+      c.lineTo(256, y + 83)
+      c.lineTo(45, y + 171)
+      c.fill()
+    }
+  }),
+})
+function ribbon(
+  scene: T.Scene,
+  start: number,
+  end: number,
+  section: number[][],
+  mat: T.Material,
+  colors: string[] = [],
+  onRail = false,
+) {
+  const pos: number[] = [],
+    uv: number[] = [],
+    indices: number[] = [],
+    rgb: number[] = []
+  const n = section.length
+  for (let d = start; d <= end; d++) {
+    const f = frame(d),
+      o = onRail ? rail(d - start) : { x: 0, y: 0 }
+    section.forEach(([x, y], j) => {
+      pos.push(...f.at(o.x + x, o.y + y).toArray())
+      uv.push(j / (n - 1), mat === launch ? (d - start) / (end - start) : d / 11)
+      if (colors.length) rgb.push(...new T.Color(colors[j]).toArray())
+      const i = (d - start) * n + j
+      if (j > 0 && d > start) indices.push(i - n - 1, i - n, i, i - n - 1, i, i - 1)
+    })
+  }
+  const geo = new T.BufferGeometry()
+  geo.setAttribute('position', new T.Float32BufferAttribute(pos, 3))
+  geo.setAttribute('uv', new T.Float32BufferAttribute(uv, 2))
+  if (colors.length) geo.setAttribute('color', new T.Float32BufferAttribute(rgb, 3))
+  geo.setIndex(indices)
+  geo.computeVertexNormals()
+  const surface = new T.Mesh(geo, mat)
+  surface.receiveShadow = true
+  surface.castShadow = onRail
+  scene.add(surface)
+}
+const ring = new T.TorusGeometry(1, 0.057, 8, 60)
+const ray = new T.ConeGeometry(1, 1, 4)
+const metal = new T.MeshPhongMaterial({ shininess: 35, specular: '#fbac37' })
+// Revolve a stepped cross-section so the grooves catch the light at grazing angles.
+const profile: [number, number, string][] = [
+  [0.88, -0.045, '#863308'],
+  [0.88, 0.04, '#f4941e'],
+  [0.9, 0.061, '#fff294'],
+  [0.924, 0.061, '#ffb225'],
+  [0.932, 0.038, '#783018'],
+  [0.945, 0.038, '#4e1a2b'],
+  [0.953, 0.052, '#ffe06c'],
+  [0.967, 0.052, '#ffab31'],
+  [0.985, 0.021, '#661b12'],
+  [1.085, 0.021, '#a54019'],
+  [1.106, 0.047, '#ffb63b'],
+  [1.122, 0.047, '#fff093'],
+  [1.13, 0.029, '#5d1522'],
+  [1.145, 0.029, '#6d210b'],
+  [1.155, 0.055, '#ff9d14'],
+  [1.179, 0.055, '#ffdb71'],
+  [1.2, 0.033, '#fd931e'],
+  [1.2, -0.045, '#a1340b'],
+  [0.88, -0.045, '#863308'],
+]
+profile.reverse()
+const crown = new T.LatheGeometry(profile.map(([x, y]) => new T.Vector2(x, y)), 100).rotateX(PI / 2)
+const bands = profile.flatMap(([, , color]) => new T.Color(color).toArray())
+crown.setAttribute('color', new T.Float32BufferAttribute(Array(crown.parameters.segments + 1).fill(bands).flat(), 3))
+const bronze = metal.clone()
+bronze.vertexColors = true
+function hoop(b: Batches, d: number, x: number) {
+  const gold = metal.clone()
+  gold.transparent = true
+  const light = new T.MeshBasicMaterial({ transparent: true })
+  const f = frame(d), r = 4, h = arc(d) + 1.1
+  const p = f.at(x, h)
+  b.add(ring, p, [r, r, r * 0.46], '#ffbd32', f.q, gold)
+  b.add(ring, p, [r * 0.93, r * 0.93, r * 0.31], '#8affff', f.q, light)
+  for (let i = 0; i < 12; i++) {
+    const a = (i * tau) / 12
+    const q = f.q.clone().multiply(new T.Quaternion().setFromAxisAngle(new V(0, 0, 1), a))
+    b.add(box, f.at(x - sin(a) * r, h + cos(a) * r), [0.45, 0.51, 0.34], '#fff7ab', q, light)
+  }
+  return { d, materials: [gold, light] }
+}
+function sunGate(b: Batches, d: number, r: number) {
+  const f = frame(d), lift = arc(d)
+  const p = f.at(0, lift ? lift + 1.1 : 0)
+  b.add(crown, p, [r, r, r], '#ffffff', f.q, bronze)
+  for (let i = 0; i < 20; i++) {
+    const a = (i * tau) / 20,
+      q = f.q.clone().multiply(new T.Quaternion().setFromAxisAngle(new V(0, 0, 1), a))
+    const at = (radius: number, z = 0) => p.clone().add(new V(0, radius * r, z * r).applyQuaternion(q))
+    if (lift || cos(a) > -0.03) {
+      const size = i % 2 ? 0.21 : 0.43
+      b.add(ray, at(1.17 + size / 2), [r * 0.115, r * size, r * 0.089], i % 2 ? '#ff8e17' : '#ffbf37', q, metal)
+    }
+    if (i % 2) {
+      b.add(box, at(1.04, 0.033), [r * 0.035, r * 0.12, r * 0.035], '#ffc034', q, metal)
+      continue
+    }
+    b.add(box, at(1.04), [r * 0.145, r * 0.34, r * 0.13], '#ffbd39', q, metal)
+    b.add(box, at(1.04, 0.07), [r * 0.12, r * 0.24, r * 0.021], '#482045', q, metal)
+    b.add(box, at(1.04, 0.083), [r * 0.092, r * 0.19, r * 0.014], '#ff9f2c', q, metal)
+    b.add(box, at(1.04, 0.094), [r * 0.067, r * 0.146, r * 0.009], '#77ffff', q, solid)
+  }
+}
+export function track(scene: T.Scene) {
+  const b = new Batches()
+  for (const [a, z] of [
+    [-28, flights[0]],
+    [flights[0] + flightLength, flights[1]],
+    [flights[1] + flightLength, finish + 80],
+  ]) {
+    for (let start = a; start < z; start += 120) {
+      const end = Math.min(z, start + 120)
+      ribbon(
+        scene,
+        start,
+        end,
+        [
+          [-5.5, 0],
+          [5.5, 0],
+        ],
+        road,
+      )
+      for (const k of [-1, 1]) {
+        ribbon(
+          scene,
+          start,
+          end,
+          [
+            [5.48, 0],
+            [5.48, 0.28],
+            [5.81, 0.28],
+            [5.81, -0.36],
+            [5.4, -0.58],
+            [0, -0.58],
+          ].map(([x, y]) => [k * x, y]),
+          strip,
+          ['#723451', '#ff6318', '#ffae30', '#fa3f15', '#595375', '#58658c'],
+        )
+        ribbon(
+          scene,
+          start,
+          end,
+          [
+            [5.18 * k, 0.05],
+            [5.25 * k, 0.05],
+          ],
+          strip,
+          ['#fc6315', '#ff8c22'],
+        )
+      }
+    }
+    for (let d = a; d <= z; d += 7) {
+      const f = frame(d)
+      for (const k of [-1, 1]) {
+        b.add(box, f.at(k * 5.63, 0.32), [0.35, 0.09, 1.45], '#fff5e7', f.q, solid)
+      }
+    }
+  }
+  for (const d of pads) {
+    if (d === flights[1] - 10) {
+      ribbon(scene, d - 3, flights[1], [[-2.5, 0.04], [2.5, 0.04]], launch)
+      continue
+    }
+    const f = frame(d)
+    b.add(box, f.at(0, 0.093), [4, 0.12, 7], 'white', f.q, boost)
+  }
+  const obstacles = new T.Group()
+  scene.add(obstacles)
+  const barriers = new Map<number, T.InstancedMesh>()
+  const piece = new T.Object3D()
+  function scatter(d: number, age: number, impact: number) {
+    const bar = barriers.get(d)!
+    bar.visible = age < 0.48
+    if (!bar.visible) return
+    for (let i = 0; i < 8; i++) {
+      const x = i - 3.5,
+        side = x < impact ? -1 : 1
+      const spread = age * (32 - 24 * age)
+      piece.position.set(x + side * spread, 0.72 + age * (6 + (i % 3) * 2 - 23 * age), -age * (1 + (i % 3)))
+      piece.rotation.set(age * (i - 3) * 4, age * side * 6, age * side * 9)
+      piece.scale.set(1, 1.18, 0.36).multiplyScalar(1 - age * 1.9)
+      piece.updateMatrix()
+      bar.setMatrixAt(i, piece.matrix)
+    }
+    bar.instanceMatrix.needsUpdate = true
+  }
+  for (const [d, x] of walls) {
+    const f = frame(d),
+      w = x === 0 ? 6.2 : 6
+    const bar = new T.InstancedMesh(box, sign, 8)
+    bar.position.copy(f.at(x))
+    bar.quaternion.copy(f.q)
+    bar.scale.x = w / 8
+    bar.boundingSphere = new T.Sphere(new V(), 12)
+    obstacles.add(bar)
+    barriers.set(d, bar)
+    scatter(d, 0, 0)
+    for (const k of [-1, 1]) {
+      b.add(box, f.at(x + (k * w) / 2, 0.76), [0.28, 1.52, 0.68], '#273953', f.q)
+      b.add(box, f.at(x + (k * w) / 2, 1.58), [0.26, 0.16, 0.58], '#ffef66', f.q, solid)
+    }
+    for (let j = 1; j <= 3; j++)
+      b.add(box, frame(d - j * 2).at(x, 0.03), [w, 0.04, 0.35], '#ff4331', f.q, solid)
+  }
+  const railMetal = new T.MeshPhongMaterial({
+    vertexColors: true,
+    side: T.DoubleSide,
+    specular: '#fff7be',
+    shininess: 26,
+  })
+  for (const s of branches) {
+    ribbon(
+      scene,
+      s,
+      s + railLength,
+      [
+        [-0.36, -0.48],
+        [-0.47, -0.31],
+        [-0.47, 0],
+        [-0.4, 0.085],
+        [-0.33, 0.085],
+        [-0.29, 0.035],
+        [0, 0.049],
+        [0.29, 0.035],
+        [0.33, 0.085],
+        [0.4, 0.085],
+        [0.47, 0],
+        [0.47, -0.31],
+        [0.36, -0.48],
+      ],
+      railMetal,
+      [
+        '#53294a',
+        '#b65512',
+        '#ff9200',
+        '#fffac7',
+        '#ffcd33',
+        '#a55006',
+        '#ffc627',
+        '#a55006',
+        '#ffcd33',
+        '#fffac7',
+        '#ff9200',
+        '#b65512',
+        '#53294a',
+      ],
+      true,
+    )
+    for (let i = 4; i < railLength; i += 8) {
+      const f = frame(s + i),
+        o = rail(i)
+      const q = f.q
+        .clone()
+        .multiply(
+          new T.Quaternion().setFromEuler(
+            new T.Euler(Math.atan(o.slope * 0.5), -Math.atan(o.slope), 0, 'YXZ'),
+          ),
+        )
+      b.add(box, f.at(o.x, o.y + 0.055), [0.094, 0.012, 1.45], '#fffcc4', q, solid)
+      if (i % 16 === 12) {
+        b.add(box, f.at(o.x, o.y - 0.26), [1.07, 0.43, 0.62], '#a84214', q)
+        b.beam(f.at(5, -0.5), f.at(o.x, o.y - 0.27), 0.3, '#ffc363')
+      }
+    }
+  }
+  const hoops = airGates.map(({ d, x }) => hoop(b, d, x))
+  sunGate(b, 83, 7.5)
+  sunGate(b, flights[1] + 52, 11.5)
+  sunGate(b, finish, 8)
+  const flag = new T.MeshBasicMaterial({
+    map: canvasMap(512, 128, (c) => {
+      for (let x = 0; x < 16; x++)
+        for (let y = 0; y < 4; y++) {
+          c.fillStyle = (x + y) % 2 ? '#fff' : '#13182a'
+          c.fillRect(x * 32, y * 32, 32, 32)
+        }
+    }),
+  })
+  const end = frame(finish)
+  b.add(box, end.at(0, 0.04), [11, 0.07, 2.8], 'white', end.q, flag)
+  b.build(scene)
+  let collision: { d: number; at: number; impact: number } | undefined
+  return {
+    hit(d: number, at: number, x: number) {
+      collision = { d, at, impact: x / barriers.get(d)!.scale.x }
+    },
+    update(now: number, distance: number) {
+      // Let the camera pass through the rim when the rider misses the centre.
+      for (const hoop of hoops) {
+        const opacity = 1 - smoothstep(distance - hoop.d, 0, 5)
+        for (const material of hoop.materials) {
+          material.opacity = opacity
+          material.visible = opacity > 0
+        }
+      }
+      if (!collision) return
+      const { d, at, impact } = collision
+      scatter(d, now - at, impact)
+      if (!barriers.get(d)!.visible) collision = undefined
+    },
+    reset() {
+      collision = undefined
+      for (const d of barriers.keys()) scatter(d, 0, 0)
+    },
+  }
+}
