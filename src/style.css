@@ -253,6 +253,22 @@ button:active {
     0 2px 12px #1816548c;
   letter-spacing: 0.01em;
 }
+#notice.hint {
+  top: auto;
+  bottom: 7%;
+  padding: 0.58em 1em;
+  font:
+    800 max(13px, 1em)/1.25 'Microsoft YaHei',
+    sans-serif;
+  background: var(--navy);
+  border-radius: 2em;
+  color: white;
+  text-shadow: none;
+}
+#notice.jump {
+  color: #132348;
+  background: #ffe344;
+}
 .action {
   background: linear-gradient(175deg, #fff683, #ffdb21);
   color: #132348;
@@ -341,6 +357,9 @@ body[data-mode='done'] #restart {
   }
 }
 @media (pointer: coarse) {
+  #notice.hint {
+    bottom: calc(5% + 65px);
+  }
   body[data-mode='running'] #touch {
     display: flex;
     left: 3%;
@@ -388,5 +407,8 @@ body[data-mode='done'] #restart {
   }
   #notice {
     top: 19%;
+  }
+  #notice.hint {
+    bottom: calc(6% + 112px);
   }
 }

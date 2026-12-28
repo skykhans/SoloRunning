@@ -19,11 +19,12 @@ import {
   flightLength,
   airGates,
   flightLine,
+  launchPad,
 } from './course'
 import { sky } from './art'
 import { noise } from './nature'
 import { landscape } from './landscape'
-import { track, roadEye } from './track'
+import { track, roadEye, roadRings, ringHeight } from './track'
 import { pilot, petals, slipstream } from './pilot'
 
 const el = (id: string) => document.getElementById(id)!
@@ -73,11 +74,18 @@ function updateShadows(d: number) {
   renderer.shadowMap.needsUpdate = true
 }
 scene.add(new T.HemisphereLight(0xfffaff, 0xcfcafa, 1.74), sun)
-const dome = sky(scene, noise),
-  updateLandscape = landscape(scene),
+const dome = sky(scene, noise)
+// Capture the cloud banks once, before the terrain and moving objects are added.
+const skyMap = new T.WebGLCubeRenderTarget(384, {
+  depthBuffer: false,
+  generateMipmaps: true,
+  minFilter: T.LinearMipmapLinearFilter,
+})
+new T.CubeCamera(1, 680, skyMap).update(renderer, scene)
+const updateLandscape = landscape(scene),
   player = pilot(scene),
   drift = petals(scene)
-const barriers = track(scene)
+const barriers = track(scene, skyMap.texture)
 scene.add(camera)
 const streaks = slipstream(camera)
 const scenery = scene.children.filter(
@@ -107,7 +115,7 @@ for (let d = 8; d < finish; d += 6) {
   const block = walls.find(([s]) => Math.abs(s - d) < 32)
   let x = block ? (block[1] >= 0 ? -3.86 : 3.86) : flightLine(d)
   if (branches.some((s) => d > s - 45 && d < s)) x = 3.55
-  jewel(d, x, 1.12 + arc(d))
+  jewel(d, x, ringHeight + arc(d))
 }
 for (const s of branches)
   for (let d = s; d <= s + railLength; d += 4) {
@@ -117,8 +125,10 @@ for (const s of branches)
 const token = new T.Object3D()
 function renderCoins() {
   let i = 0
+  let glints = 0
   for (const a of jewels) {
     if (a.taken || a.d < run.d - 5 || a.d > run.d + 185) continue
+    if (a.y === ringHeight && glints < roadRings.length) roadRings[glints++].set(a.x, a.d)
     token.position.copy(a.p)
     token.quaternion.copy(a.q)
     token.rotateY(0.64 * sin(time * 3 + a.d * 0.088))
@@ -128,6 +138,7 @@ function renderCoins() {
     token.updateMatrix()
     trim.setMatrixAt(i++, token.matrix)
   }
+  while (glints < roadRings.length) roadRings[glints++].set(0, -40)
   coins.count = trim.count = i
   coins.instanceMatrix.needsUpdate = trim.instanceMatrix.needsUpdate = true
 }
@@ -298,9 +309,10 @@ function update(dt: number) {
     if (crossed(s) && r.x > 2.45) {
       r.rail = s
       r.entryOffset = r.x - rail(0).x
-      r.jump = r.velocity = 0
-      notice('滑轨加速！', 1)
-      sound(500, 0.36, 1550)
+      if (!r.jump) {
+        notice('滑轨加速！', 1)
+        sound(500, 0.36, 1550)
+      }
     }
   }
   if (r.rail >= 0) {
@@ -318,7 +330,16 @@ function update(dt: number) {
     } else {
       const o = rail(distance)
       r.x = o.x + r.entryOffset * (1 - smoothstep(distance, 0, 10))
-      r.height = o.y + 0.05
+      const surface = o.y + 0.05
+      if (r.jump && r.velocity < 0 && r.jump <= surface) {
+        r.jump = r.velocity = 0
+        r.landing = 0.22
+        r.count += 5
+        player.burst(time, false)
+        notice('跳上滑轨  +5  ·  加速', 1)
+        sound(640, 0.36, 1860)
+      }
+      r.height = Math.max(surface, r.jump)
     }
   }
   r.followX = lerp(r.followX, r.x, 1 - Math.exp(-10 * dt))
@@ -338,23 +359,26 @@ function update(dt: number) {
       sound(125, 0.5, 850)
     }
   for (const [d, x] of walls) {
-    if (crossed(d) && Math.abs(x - r.x) < 3.53 && r.height < 1.26) {
-      r.speed = 14
-      r.hit = 0.63
-      player.burst(time, true)
-      barriers.hit(d, r.clock, r.x - x)
-      r.streak = 0
-      r.boost = 0
-      notice('碰撞减速', 0.65)
-      sound(160, 0.34, 31)
+    if (!crossed(d) || Math.abs(x - r.x) >= 3.53) continue
+    if (r.height >= 1.26) {
+      if (r.jump > 0) notice('漂亮跳跃！', 0.75)
+      continue
     }
+    r.speed = 14
+    r.hit = 0.63
+    player.burst(time, true)
+    barriers.hit(d, r.clock, r.x - x)
+    r.streak = 0
+    r.boost = 0
+    notice('碰撞减速', 0.65)
+    sound(160, 0.34, 31)
   }
   for (const a of jewels) {
     if (
       a.taken ||
       Math.abs(a.d - r.d) > 1.16 ||
       Math.abs(a.x - r.x) > 1.24 ||
-      Math.abs(a.y - r.height - 1) > 1.45
+      (r.rail < 0 && Math.abs(a.y - r.height - 1) > 1.45)
     )
       continue
     a.taken = true
@@ -421,7 +445,7 @@ function render(dt: number) {
     hit: r.hit,
     pitch,
     slope,
-    grinding: r.rail >= 0,
+    grinding: r.rail >= 0 && !r.jump,
     roll,
   })
   const eye = camera.position.clone().sub(f.p)
@@ -460,15 +484,25 @@ function render(dt: number) {
           ? '日 耀 回 环'
           : ascent < -50
             ? '飞 瀑 天 路'
-            : ascent < 140 ? '穿 日 飞 跃' : '逐 风 云 海'
+            : ascent < 140
+              ? '穿 日 飞 跃'
+              : '逐 风 云 海'
   let hint = ''
-  if (!r.launch && walls.some(([s, x]) => s - r.d > 0 && s - r.d < 49 && Math.abs(r.x - x) < 3.6))
-    hint = '前方路障 · 跳跃'
+  const wall = walls.find(([d, x]) => d > r.d && d - r.d < 49 && Math.abs(r.x - x) < 3.53)
+  const approaching = wall && r.rail < 0 && !r.jump
+  const jumpNow = approaching && wall[0] - r.d <= r.speed * 0.55
+  if (approaching) hint = jumpNow ? '现在跳跃！' : '前方路障 · 准备跳跃'
   if (canLaunch()) hint = r.launch ? '已蓄力 · 即将起跳' : '按跳跃 · 翻滚加速'
-  if (branches.some((s) => s - r.d > 0 && s - r.d < 47)) hint = '靠右进入滑轨  »'
+  const entry = branches.find((s) => s > r.d && s - r.d < 47)
+  if (entry && !approaching && !r.jump) {
+    if (r.x <= 2.45) hint = '靠右进入滑轨  »'
+    else if (entry - r.d < r.speed * 0.7) hint = '跳上滑轨  +5'
+  }
   if (descent > -35 && descent < 1) hint = '对准大环中心 · 穿环加速'
-  if (ascent > -48 && ascent < -10) hint = '驶上粉色跳台 · 穿越太阳门'
-  el('notice').textContent = hint || (r.clock < r.until ? r.flash : '')
+  if (ascent > -48 && r.d < launchPad) hint = '驶上粉色跳台 · 穿越太阳门'
+  const message = el('notice')
+  message.className = hint ? (jumpNow ? 'hint jump' : 'hint') : ''
+  message.textContent = hint || (r.clock < r.until ? r.flash : '')
   barriers.update(r.clock, r.d)
   updateShadows(r.d)
   renderer.render(scene, camera)

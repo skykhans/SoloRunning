@@ -156,6 +156,7 @@ function cliffs(b: Batches) {
         const layer = column.clone().setY(column.y - ((j + 0.72) * depth) / layers.length)
         b.add(ball, layer, [r, depth * 0.15, r * 1.12], color, a + j * 0.32, terrain)
       }
+      b.add(ball, column.clone().setY(column.y - 3.6), [r * 1.08, 4.6, r * 1.09], '#bb5142', a, terrain)
       b.add(ball, column, [r * 1.13, 1.62, r * 1.1], choose(foliage), a, terrain)
       if (i % 3 === 0) cherry(b, column.clone().setY(column.y + 0.8), range(4, 7), true)
     }
@@ -188,7 +189,8 @@ function cliffs(b: Batches) {
     [145, 1, -10, 19, 0],
     [153, -1, -21, 16, 0],
     [182, 1, 20, 20, 12],
-  ]) cliff(flights[0] + offset, side, top, radius, cascade, offset < 100 ? 14 : 19)
+  ])
+    cliff(flights[0] + offset, side, top, radius, cascade, offset < 100 ? 14 : 19)
 
   const soar = flights[1]
   cliff(soar + 26, -1, 29, 22, 14, 24)
@@ -196,6 +198,24 @@ function cliffs(b: Batches) {
   cliff(soar + 102, -1, 19, 14, 10, 12)
   cliff(soar + 117, 1, 24, 18, 0, 12)
   for (let d = soar + 100; d <= soar + 150; d += 10) bank(b, d, 1)
+  cliff(branches[0] + 48, 1, 22, 15, 0, 24)
+  cliff(branches[0] + 91, 1, 3, 18, 11, 22)
+  cliff(branches[1] + 62, 1, 33, 18, 13, 24)
+  cliff(branches[2] + 52, 1, 8, 17, 0, 26)
+}
+function pier(b: Batches, point: (offset: number) => T.Vector3) {
+  const top = point(0)
+  b.beam(top.clone().setY(-110), top, 1.36, '#d6cce3')
+  for (const side of [-1, 1]) {
+    let prev = top.clone().sub(new V(0, 15, 0))
+    for (let i = 1; i <= 7; i++) {
+      const a = (i * tau) / 28
+      const next = point(side * 13 * (1 - cos(a)))
+      next.y -= 15 * (1 - sin(a))
+      b.beam(prev, next, 1.05 - i * 0.06, '#eee6f5')
+      prev = next
+    }
+  }
 }
 function gorge(scene: T.Scene) {
   const start = flights[0]
@@ -298,6 +318,9 @@ export function landscape(scene: T.Scene) {
     if (d % 370 < 76 || d % 370 > 286) bank(b, d, -1)
     if (d % 280 < 98 && !branches.some((s) => d > s - 15 && d < s + 140)) bank(b, d, 1)
   }
+  for (const start of branches)
+    for (let i = -14; i <= 168; i += 26)
+      pier(b, (offset) => frame(start + i + offset).p.sub(new V(0, 0.94, 0)))
   // Elevated viaducts across the valley.
   for (const [z, y] of [
     [-143, 22],
@@ -311,12 +334,8 @@ export function landscape(scene: T.Scene) {
         c = point(i + 5)
       b.beam(a, c, 2.4, '#efe3eb', box)
       b.beam(a.clone().add(new V(0, 1, 0)), c.clone().add(new V(0, 1, 0)), 1.2, '#ff864e', box)
-      if (i % 35 === 0 && spine.every((q) => Math.hypot(q.x - a.x, q.z - a.z) > 20)) {
-        const foot = a.clone().add(new V(0, -115, 0))
-        b.beam(foot, a, 1.85, '#d6c6dc')
-        for (const side of [-1, 1])
-          b.beam(a.clone().add(new V(0, -16, 0)), point(i + side * 11), 1.05, '#ebe0ea')
-      }
+      if (i % 30 === 0 && spine.every((q) => Math.hypot(q.x - a.x, q.z - a.z) > 20))
+        pier(b, (offset) => point(i + offset))
     }
   }
   cliffs(b)

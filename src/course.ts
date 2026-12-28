@@ -59,6 +59,7 @@ export const loopStart = Math.round(crest - 36 * PI)
 // Steepen the first gap by trading horizontal travel for vertical travel.
 // Keep the original race distances so the approach, gates and landing stay in sync.
 const [dive, soar] = flights
+export const launchPad = soar - 10
 for (let i = 0; i < points.length; i++) {
   const distance = i / 2 - 40
   // Carry the slope of the takeoff ramp into the flight, then meet the landing tangent.
@@ -138,7 +139,7 @@ export const pads = [
   loopStart - 55,
   loopStart + 264,
   loopStart + 427,
-  flights[1] - 10,
+  launchPad,
   finish - 315,
   finish - 92,
 ]

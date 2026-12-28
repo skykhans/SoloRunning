@@ -6,12 +6,14 @@ import {
   flights,
   flightLength,
   airGates,
+  launchPad,
   pads,
   walls,
   branches,
   rail,
   railLength,
   arc,
+  PI,
   tau,
   cos,
   sin,
@@ -80,14 +82,18 @@ const asphalt = canvasMap(1024, 1024, (c) => {
 })
 asphalt.wrapT = T.RepeatWrapping
 asphalt.anisotropy = 8
-const road = new T.MeshPhongMaterial({ map: asphalt, specular: 0x939bd4, shininess: 24, side: T.DoubleSide })
-// Project the two roadside skylines into the paint in track coordinates.
-// Baking tree silhouettes keeps reflections to one texture lookup, even in the loop.
 export const roadEye = new V()
-road.onBeforeCompile = (shader) => {
+export const ringHeight = 1.12
+export const roadRings = Array.from({ length: 6 }, () => new T.Vector2())
+function roadPaint(clouds: T.CubeTexture) {
+  const road = new T.MeshPhongMaterial({
+    map: asphalt,
+    specular: 0x939bd4,
+    shininess: 24,
+    side: T.DoubleSide,
+  })
+  // The cloud reflection uses a world-space ray. Tree silhouettes follow the road's two sides.
   const skyline = canvasMap(4096, 256, (c) => {
-    c.fillStyle = '#7dcaff'
-    c.fillRect(0, 0, 4096, 256)
     for (const { sign, h, d } of trees) {
       c.save()
       c.translate(((d + 40) * 4096) / 2500, sign > 0 ? 128 : 256)
@@ -106,25 +112,48 @@ road.onBeforeCompile = (shader) => {
       c.restore()
     }
   })
-  shader.uniforms.skyline = { value: skyline }
-  shader.uniforms.eye = { value: roadEye }
-  shader.fragmentShader =
-    `uniform vec3 eye;uniform sampler2D skyline;\n` +
-    shader.fragmentShader.replace(
-      '#include <opaque_fragment>',
-      `
+  road.onBeforeCompile = (shader) => {
+    shader.uniforms.clouds = { value: clouds }
+    shader.uniforms.skyline = { value: skyline }
+    shader.uniforms.eye = { value: roadEye }
+    shader.uniforms.rings = { value: roadRings }
+    shader.fragmentShader =
+      `uniform vec3 eye;uniform sampler2D skyline;uniform samplerCube clouds;
+       uniform vec2 rings[${roadRings.length}];\n` +
+      shader.fragmentShader.replace(
+        '#include <opaque_fragment>',
+        `
     float d = vMapUv.y*11.;
     float x = (vMapUv.x-.5)*11.;
     float side = sign(x-eye.x);
     float ray = (9.-x*side)/max(abs(x-eye.x),.01);
     float h = ray*eye.y;
     float along = d+ray*(d-eye.z);
-    vec3 sky = texture2D(skyline,vec2((along+40.)/2500.,clamp(h/25.6,.001,.49)+.5*step(0.,side)),1.6).rgb;
-    vec3 reflection = mix(sky,vec3(.24,.53,1.),smoothstep(8.,12.,h));
-    float weight = (1.-smoothstep(10.,47.,d-eye.z))*(1.-smoothstep(4.72,5.,abs(x)));
-    outgoingLight=mix(outgoingLight,reflection,weight*mix(.32,.12,smoothstep(8.,15.,h)));
+    vec4 trees = texture2D(skyline,vec2((along+40.)/2500.,clamp(h/25.6,.001,.49)+.5*step(0.,side)),1.2);
+    vec3 view = normalize(vViewPosition);
+    vec3 reflected = inverseTransformDirection(reflect(-view, normal), viewMatrix);
+    vec3 sky = textureCube(clouds, reflected, 1.35).rgb;
+    vec3 reflection = mix(sky, trees.rgb, trees.a*(1.-smoothstep(8.,12.,h)));
+    // Intersect the reflected sight line with each nearby pickup's plane.
+    float ahead = d-eye.z;
+    if (ahead>0. && ahead<40.) {
+      float gold = 0.;
+      for(int i=0; i<${roadRings.length}; i++){
+        float t = (rings[i].y-eye.z)/ahead;
+        if(t<1.) continue;
+        vec2 p = abs(vec2(eye.x+t*(x-eye.x)-rings[i].x, (t-1.)*eye.y-${ringHeight}));
+        float edge = max(p.y,dot(p,vec2(.866,.5)));
+        gold = max(gold, 1.-smoothstep(.04,.32,abs(edge-.46)));
+      }
+      reflection = mix(reflection,vec3(1.,.45,.016),gold*.75*(1.-smoothstep(18.,40.,ahead)));
+    }
+    float gloss = .22 + .33*pow(1.-clamp(dot(normal,view),0.,1.),3.);
+    float weight = (1.-smoothstep(21.,68.,d-eye.z))*(1.-smoothstep(4.56,5.,abs(x)));
+    outgoingLight=mix(outgoingLight,reflection,weight*gloss);
     #include <opaque_fragment>`,
-    )
+      )
+  }
+  return road
 }
 const strip = new T.MeshLambertMaterial({ side: T.DoubleSide, vertexColors: true })
 const sign = new T.MeshBasicMaterial({
@@ -229,36 +258,48 @@ const metal = new T.MeshPhongMaterial({ shininess: 35, specular: '#fbac37' })
 // Revolve a stepped cross-section so the grooves catch the light at grazing angles.
 const profile: [number, number, string][] = [
   [0.88, -0.045, '#863308'],
-  [0.88, 0.04, '#f4941e'],
-  [0.9, 0.061, '#fff294'],
-  [0.924, 0.061, '#ffb225'],
-  [0.932, 0.038, '#783018'],
-  [0.945, 0.038, '#4e1a2b'],
-  [0.953, 0.052, '#ffe06c'],
-  [0.967, 0.052, '#ffab31'],
-  [0.985, 0.021, '#661b12'],
-  [1.085, 0.021, '#a54019'],
-  [1.106, 0.047, '#ffb63b'],
-  [1.122, 0.047, '#fff093'],
-  [1.13, 0.029, '#5d1522'],
-  [1.145, 0.029, '#6d210b'],
-  [1.155, 0.055, '#ff9d14'],
-  [1.179, 0.055, '#ffdb71'],
-  [1.2, 0.033, '#fd931e'],
   [1.2, -0.045, '#a1340b'],
+  [1.2, 0.033, '#fd931e'],
+  [1.179, 0.055, '#ffdb71'],
+  [1.155, 0.055, '#ff9d14'],
+  [1.145, 0.029, '#6d210b'],
+  [1.13, 0.029, '#5d1522'],
+  [1.122, 0.047, '#fff093'],
+  [1.106, 0.047, '#ffb63b'],
+  [1.085, 0.021, '#a54019'],
+  [0.985, 0.021, '#661b12'],
+  [0.967, 0.052, '#ffab31'],
+  [0.953, 0.052, '#ffe06c'],
+  [0.945, 0.038, '#4e1a2b'],
+  [0.932, 0.038, '#783018'],
+  [0.924, 0.061, '#ffb225'],
+  [0.9, 0.061, '#fff294'],
+  [0.88, 0.04, '#f4941e'],
   [0.88, -0.045, '#863308'],
 ]
-profile.reverse()
-const crown = new T.LatheGeometry(profile.map(([x, y]) => new T.Vector2(x, y)), 100).rotateX(PI / 2)
+const crown = new T.LatheGeometry(
+  profile.map(([x, y]) => new T.Vector2(x, y)),
+  100,
+).rotateX(PI / 2)
 const bands = profile.flatMap(([, , color]) => new T.Color(color).toArray())
-crown.setAttribute('color', new T.Float32BufferAttribute(Array(crown.parameters.segments + 1).fill(bands).flat(), 3))
+crown.setAttribute(
+  'color',
+  new T.Float32BufferAttribute(
+    Array(crown.parameters.segments + 1)
+      .fill(bands)
+      .flat(),
+    3,
+  ),
+)
 const bronze = metal.clone()
 bronze.vertexColors = true
 function hoop(b: Batches, d: number, x: number) {
   const gold = metal.clone()
   gold.transparent = true
   const light = new T.MeshBasicMaterial({ transparent: true })
-  const f = frame(d), r = 4, h = arc(d) + 1.1
+  const f = frame(d),
+    r = 4,
+    h = arc(d) + 1.1
   const p = f.at(x, h)
   b.add(ring, p, [r, r, r * 0.46], '#ffbd32', f.q, gold)
   b.add(ring, p, [r * 0.93, r * 0.93, r * 0.31], '#8affff', f.q, light)
@@ -270,7 +311,8 @@ function hoop(b: Batches, d: number, x: number) {
   return { d, materials: [gold, light] }
 }
 function sunGate(b: Batches, d: number, r: number) {
-  const f = frame(d), lift = arc(d)
+  const f = frame(d),
+    lift = arc(d)
   const p = f.at(0, lift ? lift + 1.1 : 0)
   b.add(crown, p, [r, r, r], '#ffffff', f.q, bronze)
   for (let i = 0; i < 20; i++) {
@@ -279,7 +321,14 @@ function sunGate(b: Batches, d: number, r: number) {
     const at = (radius: number, z = 0) => p.clone().add(new V(0, radius * r, z * r).applyQuaternion(q))
     if (lift || cos(a) > -0.03) {
       const size = i % 2 ? 0.21 : 0.43
-      b.add(ray, at(1.17 + size / 2), [r * 0.115, r * size, r * 0.089], i % 2 ? '#ff8e17' : '#ffbf37', q, metal)
+      b.add(
+        ray,
+        at(1.17 + size / 2),
+        [r * 0.115, r * size, r * 0.089],
+        i % 2 ? '#ff8e17' : '#ffbf37',
+        q,
+        metal,
+      )
     }
     if (i % 2) {
       b.add(box, at(1.04, 0.033), [r * 0.035, r * 0.12, r * 0.035], '#ffc034', q, metal)
@@ -291,8 +340,9 @@ function sunGate(b: Batches, d: number, r: number) {
     b.add(box, at(1.04, 0.094), [r * 0.067, r * 0.146, r * 0.009], '#77ffff', q, solid)
   }
 }
-export function track(scene: T.Scene) {
+export function track(scene: T.Scene, clouds: T.CubeTexture) {
   const b = new Batches()
+  const road = roadPaint(clouds)
   for (const [a, z] of [
     [-28, flights[0]],
     [flights[0] + flightLength, flights[1]],
@@ -347,8 +397,17 @@ export function track(scene: T.Scene) {
     }
   }
   for (const d of pads) {
-    if (d === flights[1] - 10) {
-      ribbon(scene, d - 3, flights[1], [[-2.5, 0.04], [2.5, 0.04]], launch)
+    if (d === launchPad) {
+      ribbon(
+        scene,
+        d - 3,
+        flights[1],
+        [
+          [-2.5, 0.04],
+          [2.5, 0.04],
+        ],
+        launch,
+      )
       continue
     }
     const f = frame(d)
@@ -399,6 +458,14 @@ export function track(scene: T.Scene) {
     shininess: 26,
   })
   for (const s of branches) {
+    for (let j = 1; j <= 3; j++) {
+      const d = s - j * 4
+      for (const side of [-1, 1]) {
+        const a = frame(d - 1).at(rail(0).x + side * 1.12, 0.045)
+        const tip = frame(d).at(rail(0).x, 0.045)
+        b.beam(a, tip, 0.28, '#ffbd22', box, solid)
+      }
+    }
     ribbon(
       scene,
       s,
