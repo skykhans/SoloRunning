@@ -6,6 +6,8 @@ import {
   checkpoints,
   flights,
   flightLength,
+  wetSections,
+  wetLength,
   airGates,
   launchPad,
   pads,
@@ -196,6 +198,7 @@ function timingArch(scene: T.Scene, distance: number, index: number) {
   return map
 }
 function roadPaint(clouds: T.CubeTexture, arches: T.Texture[], rider: RiderUniforms) {
+  const waterTime = { value: 0 }
   const gate = { value: checkpoints[0] },
     sign = { value: arches[0] }
   const road = new T.MeshPhongMaterial({
@@ -232,9 +235,10 @@ function roadPaint(clouds: T.CubeTexture, arches: T.Texture[], rider: RiderUnifo
     shader.uniforms.rings = { value: roadRings }
     shader.uniforms.gate = gate
     shader.uniforms.gateFace = sign
+    shader.uniforms.waterTime = waterTime
     shader.fragmentShader =
       `uniform vec3 eye;uniform sampler2D skyline;uniform samplerCube clouds;
-       uniform float gate;uniform sampler2D gateFace;
+       uniform float gate, waterTime;uniform sampler2D gateFace;
        uniform vec2 rings[${roadRings.length}];
        uniform vec4 rider;
        uniform sampler2D mirrorMap, shadeMap;
@@ -255,6 +259,14 @@ function roadPaint(clouds: T.CubeTexture, arches: T.Texture[], rider: RiderUnifo
     vec4 trees = texture2D(skyline,vec2((along+40.)/2500.,clamp(h/25.6,.001,.49)+.5*step(0.,side)),1.2);
     vec3 view = normalize(vViewPosition);
     vec3 reflected = inverseTransformDirection(reflect(-view, normal), viewMatrix);
+    float waterD = d - (d < ${wetSections[1]}. ? ${wetSections[0]}. : ${wetSections[1]}.);
+    float wet = step(0.,waterD)*(1.-smoothstep(${wetLength - 8}.,${wetLength}.,waterD));
+    if (wet>0.) {
+      vec2 waves = sin(vec2(4.7*x+waterD*3.,waterD*8.-x*1.6)+waterTime*vec2(2.1,-3.3));
+      reflected.xz += .045*waves*wet;
+      outgoingLight = mix(outgoingLight,vec3(.08,.52,.75),.46*wet);
+      outgoingLight += .24*wet*smoothstep(1.6,2.,waves.x+waves.y);
+    }
     vec3 sky = textureCube(clouds, reflected, 1.35).rgb;
     vec3 reflection = mix(sky, trees.rgb, trees.a*(1.-smoothstep(8.,12.,h)));
     // Intersect the reflected sight line with each nearby pickup's plane.
@@ -281,7 +293,7 @@ function roadPaint(clouds: T.CubeTexture, arches: T.Texture[], rider: RiderUnifo
     // Roll off bright sun glints so the lane seams survive on downhill stretches.
     vec3 highlight = max(outgoingLight-.72,0.);
     outgoingLight = min(outgoingLight,.72)+highlight/(1.+3.*highlight);
-    outgoingLight=mix(outgoingLight,reflection,weight*gloss);
+    outgoingLight=mix(outgoingLight,reflection,weight*(gloss+.28*wet));
     if (rider.w >= 0. && abs(d-rider.z)<12.) {
       // Unwrap the curved road in the rider's local frame. Negative local Z points forward.
       vec4 local = vec4(x-rider.x, -rider.y, rider.z-d, 1.);
@@ -298,7 +310,8 @@ function roadPaint(clouds: T.CubeTexture, arches: T.Texture[], rider: RiderUnifo
   }
   return {
     road,
-    update(distance: number) {
+    update(distance: number, now: number) {
+      waterTime.value = now
       const i = checkpoints.findIndex((d) => d >= distance)
       gate.value = checkpoints[i]
       sign.value = arches[i]
@@ -728,7 +741,7 @@ export function track(scene: T.Scene, clouds: T.CubeTexture, rider: RiderUniform
       collision = { d, at, impact: x / barriers.get(d)!.scale.x }
     },
     update(now: number, distance: number) {
-      paint.update(distance)
+      paint.update(distance, now)
       // Let the camera pass through the rim when the rider misses the centre.
       for (const hoop of hoops) {
         const opacity = 1 - smoothstep(distance - hoop.d, 0, 5)

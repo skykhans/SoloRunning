@@ -56,6 +56,7 @@
         <span></span>
       </button>
       <div id="notice"></div>
+      <div id="cue" hidden><b></b><span></span></div>
       <div id="keys">
         <span><kbd>A</kbd><kbd>D</kbd> 转向</span><span><kbd>SPACE</kbd> 跳跃</span
         ><span><kbd>SHIFT</kbd> 加速</span>
@@ -73,12 +74,18 @@
         <button data-key="ShiftLeft">加速</button><button data-key="Space">跳跃</button>
       </div>
     </div>
+    <div id="finish">
+      <div><strong>FINISH</strong><span id="finish-time"></span></div>
+      <button id="skip">跳过演出 ›</button>
+    </div>
     <div id="overlay">
       <section>
         <div class="label">SOLO RUNNING</div>
         <div id="rank"></div>
         <h1 id="heading"></h1>
         <p id="result"></p>
+        <div id="skills"></div>
+        <div id="goal"></div>
         <table id="splits">
           <thead>
             <tr>

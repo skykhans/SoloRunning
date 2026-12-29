@@ -282,6 +282,8 @@ export function pilot(scene: T.Scene) {
       slope: number
       grinding: boolean
       roll: number
+      spin: number
+      victory: number
       overdrive: number
     },
   ) {
@@ -335,6 +337,7 @@ export function pilot(scene: T.Scene) {
     const lift = grinding ? 0.4 : smoothstep(air, 0, 2.4)
     const bank = steer * 0.22 + slope * 0.8
     pivot.rotation.z = -roll
+    pivot.rotation.y = motion.spin
     craft.position.y = 0.084 - pivot.position.y + Math.abs(bank) * 0.66 + (grinding ? 0 : 0.035 * sin(t * 4))
     craft.rotation.z = -bank + hit * hit * 0.74 * sin(hit * 34)
     craft.rotation.y = -steer * 0.21 - Math.atan(slope)
@@ -343,7 +346,7 @@ export function pilot(scene: T.Scene) {
       const side = j ? 1 : -1
       pods[j].rotation.z = bank * 0.51 - side * lift * 0.23
       pods[j].rotation.x = -pitch * 0.38 - 0.05 + lift * 0.11
-      wings[j].rotation.z = side * (0.08 + lift * 0.23 + 0.035 * sin(t * 6)) - bank * 0.4
+      wings[j].rotation.z = side * (0.08 + lift * 0.23 + 0.035 * sin(t * 6) + motion.victory * 0.85) - bank * 0.4
       wings[j].rotation.y = -side * (0.13 + 0.43 * speed * (1 - lift))
     }
     scarfMotion.value.set(t, speed, bank)

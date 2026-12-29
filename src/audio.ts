@@ -144,7 +144,7 @@ export function createAudio() {
   }
 
   return {
-    setMode(mode: 'ready' | 'running' | 'paused' | 'done') {
+    setMode(mode: 'ready' | 'running' | 'paused' | 'finishing' | 'done') {
       active = mode === 'running'
       if (active) {
         if (!ctx) ensure()
@@ -179,6 +179,9 @@ export function createAudio() {
       if (state.grinding) {
         grindTone.frequency.setTargetAtTime(320 + norm * 140 - state.slope * 220, now, 0.04)
       }
+    },
+    beep() {
+      tone(540, 0.14, 540, 'triangle', 0.08)
     },
     start() {
       tone(330, 0.28, 660, 'triangle', 0.055)

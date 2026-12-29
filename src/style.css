@@ -334,6 +334,74 @@ button:active {
   color: #132348;
   background: #ffe344;
 }
+#notice.landing {
+  width: 13em;
+  text-align: center;
+}
+#notice.landing::after {
+  content: '';
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 8%;
+  width: 84%;
+  height: 5px;
+  border-radius: 4px;
+  background: linear-gradient(to right, #ffe344 calc(var(--charge) * 100%), #091937bc 0);
+}
+#cue {
+  top: 27%;
+  width: 100%;
+  text-align: center;
+}
+#cue b {
+  display: block;
+  font: 1000 italic clamp(68px, 14vh, 148px)/1 'Arial Black', sans-serif;
+  color: var(--yellow);
+  text-shadow: 0 0.045em #ec7733, 0 0.08em 0.12em #17255380;
+}
+#cue span:not(:empty),
+#skip {
+  display: inline-block;
+  margin-top: 1em;
+  padding: 0.55em 1.2em;
+  border-radius: 2em;
+  font-size: max(13px, 1em);
+  background: #081832d9;
+}
+body:is([data-mode='finishing'], [data-mode='done']) #hud,
+body:not([data-mode='finishing']) #finish,
+body:not([data-mode='done']) :is(#skills, #goal) {
+  display: none;
+}
+#finish {
+  position: absolute;
+  inset: 0;
+  text-align: center;
+  background: linear-gradient(#08234977, transparent 30%, transparent 80%, #08234977);
+}
+#finish > div {
+  margin-top: 7vh;
+  animation: arrive 0.36s ease-out both;
+}
+#finish strong {
+  color: var(--yellow);
+  font-size: clamp(42px, 9vh, 110px);
+  text-shadow: 0 0.06em #ed7832, 0 0.1em 0.24em #162449aa;
+}
+#finish-time {
+  display: block;
+  margin-top: 0.4em;
+  font: 900 italic clamp(18px, 4vh, 38px)/1 'Segoe UI', sans-serif;
+  text-shadow: 0 2px 6px #091937;
+}
+#skip {
+  position: absolute;
+  bottom: 6%;
+  right: var(--pad);
+}
+@keyframes arrive {
+  from { transform: translateX(-20%); opacity: 0; }
+}
 .action {
   background: linear-gradient(175deg, #fff683, #ffdb21);
   color: #132348;
@@ -376,6 +444,13 @@ button:active {
   background: #0818398c;
   backdrop-filter: blur(7px);
   text-align: center;
+  overflow: auto;
+}
+body[data-mode='done'] section {
+  animation: results 0.34s ease-out;
+}
+@keyframes results {
+  from { opacity: 0; translate: 0 1em; }
 }
 .label {
   font-size: 1em;
@@ -411,8 +486,20 @@ h1 {
   white-space: pre-line;
   line-height: 1.8;
 }
+body[data-mode='done'] #result {
+  margin: 0.42em auto 0.24em;
+}
+#skills,
+#goal {
+  font-size: clamp(12px, 3.3vw, 15px);
+  line-height: 1.7;
+  text-shadow: 0 1px 4px #081832;
+}
+#goal {
+  color: var(--yellow);
+}
 #splits {
-  margin: -0.7em auto 1.4em;
+  margin: 1em auto 1.4em;
   width: min(92vw, 28em);
   border-spacing: 0;
   overflow: hidden;
@@ -438,6 +525,14 @@ body:not([data-mode='done']) #splits {
   display: none;
 }
 @media (max-height: 540px) {
+  #skills,
+  #goal {
+    font-size: min(3.6vh, 14px);
+    line-height: 1.25;
+  }
+  body[data-mode='done'] #restart {
+    font-size: 3.7vh;
+  }
   body[data-mode='done'] .label {
     display: none;
   }
@@ -445,12 +540,12 @@ body:not([data-mode='done']) #splits {
     font-size: 7vh;
   }
   body[data-mode='done'] #result {
-    margin: 0.24em auto 0.8em;
+    margin: 0.24em auto;
     font-size: 4vh;
     line-height: 1.35;
   }
   #splits {
-    margin: auto auto 0.65em;
+    margin: 0.5em auto;
     font-size: min(4vh, 15px);
   }
   #splits :is(th, td) {

@@ -52,6 +52,8 @@ const length = path.getLength()
 export const finish = Math.floor(length) - 130
 export const flights = [440, finish - 588]
 export const flightLength = 94
+export const wetSections = flights.map((start) => start + flightLength)
+export const wetLength = 58
 const points = path.getSpacedPoints(Math.round(length * 2))
 const peak = points.findIndex((p) => p.y > 73.95)
 const crest = peak / 2 - 40
